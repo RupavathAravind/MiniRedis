@@ -6,14 +6,15 @@
 
 #pragma comment(lib, "Ws2_32.lib")
 
-bool sendAndReceive(
-    SOCKET clientSocket,
-    const std::string& request
+bool sendCommand(
+    SOCKET socket,
+    const std::string& command,
+    const std::string& expected
 ) {
     int bytesSent = send(
-        clientSocket,
-        request.data(),
-        static_cast<int>(request.size()),
+        socket,
+        command.data(),
+        static_cast<int>(command.size()),
         0
     );
 
@@ -26,16 +27,10 @@ bool sendAndReceive(
         return false;
     }
 
-    std::cout
-        << "Sent "
-        << bytesSent
-        << " bytes."
-        << std::endl;
-
     char buffer[4096];
 
     int bytesReceived = recv(
-        clientSocket,
+        socket,
         buffer,
         sizeof(buffer) - 1,
         0
@@ -60,15 +55,33 @@ bool sendAndReceive(
 
     buffer[bytesReceived] = '\0';
 
+    std::string response(buffer, bytesReceived);
+
     std::cout
-        << "Received: "
-        << buffer
+        << "Command: "
+        << command
+        << "Response: "
+        << response
         << std::endl;
+
+    if (!expected.empty() &&
+        response != expected) {
+
+        std::cerr
+            << "Unexpected response."
+            << std::endl;
+
+        return false;
+    }
 
     return true;
 }
 
 int main() {
+    // ---------------------------------------------------------
+    // Initialize Winsock
+    // ---------------------------------------------------------
+
     WSADATA wsaData;
 
     int result = WSAStartup(
@@ -84,6 +97,10 @@ int main() {
         return 1;
     }
 
+    // ---------------------------------------------------------
+    // Create socket
+    // ---------------------------------------------------------
+
     SOCKET clientSocket = socket(
         AF_INET,
         SOCK_STREAM,
@@ -96,8 +113,13 @@ int main() {
             << std::endl;
 
         WSACleanup();
+
         return 1;
     }
+
+    // ---------------------------------------------------------
+    // Server address
+    // ---------------------------------------------------------
 
     sockaddr_in serverAddress{};
 
@@ -109,6 +131,10 @@ int main() {
         "127.0.0.1",
         &serverAddress.sin_addr
     );
+
+    // ---------------------------------------------------------
+    // Connect
+    // ---------------------------------------------------------
 
     result = connect(
         clientSocket,
@@ -134,35 +160,109 @@ int main() {
         << "Connected to MiniRedis."
         << std::endl;
 
-    // RESP representation of:
-    //
+    // ---------------------------------------------------------
     // PING
-    //
-    // *1\r\n
-    // $4\r\n
-    // PING\r\n
+    // ---------------------------------------------------------
 
-    const std::string pingRequest =
-        "*1\r\n"
-        "$4\r\n"
-        "PING\r\n";
-
-    if (!sendAndReceive(
+    if (!sendCommand(
             clientSocket,
-            pingRequest
+            "*1\r\n"
+            "$4\r\n"
+            "PING\r\n",
+            "+PONG\r\n"
         )) {
-        closesocket(clientSocket);
-        WSACleanup();
-
         return 1;
     }
 
-    closesocket(clientSocket);
-    WSACleanup();
+    // ---------------------------------------------------------
+    // SET name Prashanth
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+            "*3\r\n"
+            "$3\r\n"
+            "SET\r\n"
+            "$4\r\n"
+            "name\r\n"
+            "$9\r\n"
+            "Prashanth\r\n",
+            "+OK\r\n"
+        )) {
+        return 1;
+    }
+
+    // ---------------------------------------------------------
+    // GET name
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+            "*2\r\n"
+            "$3\r\n"
+            "GET\r\n"
+            "$4\r\n"
+            "name\r\n",
+            "$9\r\n"
+            "Prashanth\r\n"
+        )) {
+        return 1;
+    }
+
+    // ---------------------------------------------------------
+    // EXISTS name
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+            "*2\r\n"
+            "$6\r\n"
+            "EXISTS\r\n"
+            "$4\r\n"
+            "name\r\n",
+            ":1\r\n"
+        )) {
+        return 1;
+    }
+
+    // ---------------------------------------------------------
+    // DEL name
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+            "*2\r\n"
+            "$3\r\n"
+            "DEL\r\n"
+            "$4\r\n"
+            "name\r\n",
+            ":1\r\n"
+        )) {
+        return 1;
+    }
+
+    // ---------------------------------------------------------
+    // GET name after deletion
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+            "*2\r\n"
+            "$3\r\n"
+            "GET\r\n"
+            "$4\r\n"
+            "name\r\n",
+            "$-1\r\n"
+        )) {
+        return 1;
+    }
 
     std::cout
-        << "Client connection closed."
+        << "All MiniRedis command tests passed."
         << std::endl;
+
+    closesocket(clientSocket);
+    WSACleanup();
 
     return 0;
 }

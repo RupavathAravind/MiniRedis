@@ -10,6 +10,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "storage/KeyValueStore.h"
+
 #pragma comment(lib, "Ws2_32.lib")
 
 namespace {
@@ -172,6 +174,10 @@ void TcpServer::start() {
         << "Server is listening for connections..."
         << std::endl;
 
+
+    // Shared database for all clients.
+    KeyValueStore store;
+    CommandHandler commandHandler(store);
     // ---------------------------------------------------------
     // 6. Accept clients
     // ---------------------------------------------------------
@@ -285,7 +291,7 @@ void TcpServer::start() {
                 // -------------------------------------------------
 
                 RespValue responseValue =
-                    CommandHandler::execute(
+                    commandHandler.execute(
                         request
                     );
 

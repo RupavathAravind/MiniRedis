@@ -21,6 +21,7 @@ add_executable(miniredis
     src/protocol/RespSerializer.cpp
     src/protocol/RespParser.cpp
     src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
 )
 
 target_include_directories(miniredis
@@ -96,4 +97,47 @@ if(MSVC)
     target_compile_options(resp_parser_test PRIVATE /W4)
 else()
     target_compile_options(resp_parser_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+
+# ============================================================
+# Key-Value Store Tests
+# ============================================================
+
+add_executable(key_value_store_test
+    tests/key_value_store_test.cpp
+    src/storage/KeyValueStore.cpp
+)
+
+target_include_directories(key_value_store_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(key_value_store_test PRIVATE /W4)
+else()
+    target_compile_options(key_value_store_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ============================================================
+# Command Handler Tests
+# ============================================================
+
+add_executable(command_handler_test
+    tests/command_handler_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+)
+
+target_include_directories(command_handler_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(command_handler_test PRIVATE /W4)
+else()
+    target_compile_options(command_handler_test PRIVATE -Wall -Wextra -Wpedantic)
 endif()
