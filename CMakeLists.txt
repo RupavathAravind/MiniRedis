@@ -14,6 +14,21 @@ add_executable(miniredis
     src/network/TcpServer.cpp
 )
 
+add_executable(tcp_test_client
+    tests/tcp_client.cpp
+)
+
+target_include_directories(tcp_test_client
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(tcp_test_client PRIVATE /W4)
+else()
+    target_compile_options(tcp_test_client PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 target_include_directories(miniredis
     PRIVATE
         ${PROJECT_SOURCE_DIR}/include
