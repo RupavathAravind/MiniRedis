@@ -1,6 +1,12 @@
 #include "network/TcpServer.h"
 
+#include "command/CommandHandler.h"
+#include "protocol/RespParser.h"
+#include "protocol/RespSerializer.h"
+
 #include <iostream>
+#include <string>
+
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -10,27 +16,33 @@ namespace {
 
 bool sendAll(
     SOCKET socket,
-    const char* data,
-    int length
+    const std::string& data
 ) {
-    int totalSent = 0;
+    std::size_t totalSent = 0;
 
-    while (totalSent < length) {
+    while (totalSent < data.size()) {
         int bytesSent = send(
             socket,
-            data + totalSent,
-            length - totalSent,
+            data.data() + totalSent,
+            static_cast<int>(
+                data.size() - totalSent
+            ),
             0
         );
 
         if (bytesSent == SOCKET_ERROR) {
-            std::cerr << "Send failed with error: "
-                      << WSAGetLastError() << std::endl;
+            std::cerr
+                << "Send failed with error: "
+                << WSAGetLastError()
+                << std::endl;
 
             return false;
         }
 
-        totalSent += bytesSent;
+        totalSent +=
+            static_cast<std::size_t>(
+                bytesSent
+            );
     }
 
     return true;
@@ -43,8 +55,11 @@ TcpServer::TcpServer(int port)
 }
 
 void TcpServer::start() {
-    std::cout << "MiniRedis TCP server starting on port "
-              << port_ << "..." << std::endl;
+    std::cout
+        << "MiniRedis TCP server starting on port "
+        << port_
+        << "..."
+        << std::endl;
 
     // ---------------------------------------------------------
     // 1. Initialize Winsock
@@ -58,13 +73,16 @@ void TcpServer::start() {
     );
 
     if (result != 0) {
-        std::cerr << "WSAStartup failed with error: "
-                  << result << std::endl;
+        std::cerr
+            << "WSAStartup failed with error: "
+            << result
+            << std::endl;
         return;
     }
 
-    std::cout << "Winsock initialized successfully."
-              << std::endl;
+    std::cout
+        << "Winsock initialized successfully."
+        << std::endl;
 
     // ---------------------------------------------------------
     // 2. Create TCP socket
@@ -77,15 +95,18 @@ void TcpServer::start() {
     );
 
     if (serverSocket == INVALID_SOCKET) {
-        std::cerr << "Socket creation failed with error: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Socket creation failed with error: "
+            << WSAGetLastError()
+            << std::endl;
 
         WSACleanup();
         return;
     }
 
-    std::cout << "TCP socket created successfully."
-              << std::endl;
+    std::cout
+        << "TCP socket created successfully."
+        << std::endl;
 
     // ---------------------------------------------------------
     // 3. Configure server address
@@ -94,13 +115,14 @@ void TcpServer::start() {
     sockaddr_in serverAddress{};
 
     serverAddress.sin_family = AF_INET;
-    serverAddress.sin_addr.s_addr = htonl(INADDR_ANY);
-    serverAddress.sin_port = htons(
-        static_cast<u_short>(port_)
-    );
+    serverAddress.sin_addr.s_addr =
+        htonl(INADDR_ANY);
+
+    serverAddress.sin_port =
+        htons(static_cast<u_short>(port_));
 
     // ---------------------------------------------------------
-    // 4. Bind socket
+    // 4. Bind
     // ---------------------------------------------------------
 
     result = bind(
@@ -110,20 +132,24 @@ void TcpServer::start() {
     );
 
     if (result == SOCKET_ERROR) {
-        std::cerr << "Bind failed with error: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Bind failed with error: "
+            << WSAGetLastError()
+            << std::endl;
 
         closesocket(serverSocket);
         WSACleanup();
         return;
     }
 
-    std::cout << "Server bound to port "
-              << port_ << " successfully."
-              << std::endl;
+    std::cout
+        << "Server bound to port "
+        << port_
+        << " successfully."
+        << std::endl;
 
     // ---------------------------------------------------------
-    // 5. Start listening
+    // 5. Listen
     // ---------------------------------------------------------
 
     result = listen(
@@ -132,16 +158,19 @@ void TcpServer::start() {
     );
 
     if (result == SOCKET_ERROR) {
-        std::cerr << "Listen failed with error: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Listen failed with error: "
+            << WSAGetLastError()
+            << std::endl;
 
         closesocket(serverSocket);
         WSACleanup();
         return;
     }
 
-    std::cout << "Server is listening for connections..."
-              << std::endl;
+    std::cout
+        << "Server is listening for connections..."
+        << std::endl;
 
     // ---------------------------------------------------------
     // 6. Accept clients
@@ -149,7 +178,8 @@ void TcpServer::start() {
 
     while (true) {
         sockaddr_in clientAddress{};
-        int clientAddressLength = sizeof(clientAddress);
+        int clientAddressLength =
+            sizeof(clientAddress);
 
         SOCKET clientSocket = accept(
             serverSocket,
@@ -158,17 +188,23 @@ void TcpServer::start() {
         );
 
         if (clientSocket == INVALID_SOCKET) {
-            std::cerr << "Accept failed with error: "
-                      << WSAGetLastError() << std::endl;
+            std::cerr
+                << "Accept failed with error: "
+                << WSAGetLastError()
+                << std::endl;
+
             continue;
         }
 
-        std::cout << "Client connected successfully."
-                  << std::endl;
+        std::cout
+            << "Client connected successfully."
+            << std::endl;
 
         // -----------------------------------------------------
-        // 7. Handle client messages
+        // 7. RESP parser for this client
         // -----------------------------------------------------
+
+        RespParser parser;
 
         while (true) {
             char buffer[4096];
@@ -176,61 +212,115 @@ void TcpServer::start() {
             int bytesReceived = recv(
                 clientSocket,
                 buffer,
-                sizeof(buffer) - 1,
+                sizeof(buffer),
                 0
             );
 
             if (bytesReceived == SOCKET_ERROR) {
-                std::cerr << "Receive failed with error: "
-                          << WSAGetLastError() << std::endl;
+                std::cerr
+                    << "Receive failed with error: "
+                    << WSAGetLastError()
+                    << std::endl;
+
                 break;
             }
 
             if (bytesReceived == 0) {
-                std::cout << "Client disconnected."
-                          << std::endl;
+                std::cout
+                    << "Client disconnected."
+                    << std::endl;
+
                 break;
             }
 
-            buffer[bytesReceived] = '\0';
-
-            std::cout << "Received "
-                      << bytesReceived
-                      << " bytes: "
-                      << buffer
-                      << std::endl;
-
             // -------------------------------------------------
-            // Send response
+            // Add received bytes to RESP parser.
             // -------------------------------------------------
 
-            const char* response = "OK";
+            parser.append(
+                buffer,
+                static_cast<std::size_t>(
+                    bytesReceived
+                )
+            );
 
-            if (!sendAll(
-                    clientSocket,
-                    response,
-                    2
-                )) {
-                break;
+            // -------------------------------------------------
+            // Parse every complete request currently available.
+            // -------------------------------------------------
+
+            while (true) {
+                RespValue request;
+
+                ParseResult parseResult =
+                    parser.parse(request);
+
+                if (parseResult ==
+                    ParseResult::Incomplete) {
+                    break;
+                }
+
+                if (parseResult ==
+                    ParseResult::Error) {
+
+                    RespValue error =
+                        RespValue::error(
+                            "ERR protocol error"
+                        );
+
+                    std::string response =
+                        RespSerializer::serialize(
+                            error
+                        );
+
+                    sendAll(
+                        clientSocket,
+                        response
+                    );
+
+                    break;
+                }
+
+                // -------------------------------------------------
+                // Execute command.
+                // -------------------------------------------------
+
+                RespValue responseValue =
+                    CommandHandler::execute(
+                        request
+                    );
+
+                // -------------------------------------------------
+                // Serialize response.
+                // -------------------------------------------------
+
+                std::string response =
+                    RespSerializer::serialize(
+                        responseValue
+                    );
+
+                // -------------------------------------------------
+                // Send response.
+                // -------------------------------------------------
+
+                if (!sendAll(
+                        clientSocket,
+                        response
+                    )) {
+                    break;
+                }
+
+                std::cout
+                    << "Processed RESP command."
+                    << std::endl;
             }
-
-            std::cout << "Sent 2 bytes: OK"
-                      << std::endl;
         }
-
-        // -----------------------------------------------------
-        // 8. Close client socket
-        // -----------------------------------------------------
 
         closesocket(clientSocket);
 
-        std::cout << "Client connection closed."
-                  << std::endl;
+        std::cout
+            << "Client connection closed."
+            << std::endl;
     }
-
-    // ---------------------------------------------------------
-    // 9. Cleanup
-    // ---------------------------------------------------------
 
     closesocket(serverSocket);
     WSACleanup();

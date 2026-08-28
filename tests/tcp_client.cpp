@@ -1,5 +1,6 @@
 #include <iostream>
 #include <string>
+
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -7,29 +8,30 @@
 
 bool sendAndReceive(
     SOCKET clientSocket,
-    const std::string& message
+    const std::string& request
 ) {
-    // Send message.
     int bytesSent = send(
         clientSocket,
-        message.c_str(),
-        static_cast<int>(message.size()),
+        request.data(),
+        static_cast<int>(request.size()),
         0
     );
 
     if (bytesSent == SOCKET_ERROR) {
-        std::cerr << "Send failed: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Send failed: "
+            << WSAGetLastError()
+            << std::endl;
+
         return false;
     }
 
-    std::cout << "Sent "
-              << bytesSent
-              << " bytes: "
-              << message
-              << std::endl;
+    std::cout
+        << "Sent "
+        << bytesSent
+        << " bytes."
+        << std::endl;
 
-    // Receive response.
     char buffer[4096];
 
     int bytesReceived = recv(
@@ -40,30 +42,33 @@ bool sendAndReceive(
     );
 
     if (bytesReceived == SOCKET_ERROR) {
-        std::cerr << "Receive failed: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Receive failed: "
+            << WSAGetLastError()
+            << std::endl;
+
         return false;
     }
 
     if (bytesReceived == 0) {
-        std::cerr << "Server closed the connection."
-                  << std::endl;
+        std::cerr
+            << "Server closed connection."
+            << std::endl;
+
         return false;
     }
 
     buffer[bytesReceived] = '\0';
 
-    std::cout << "Received "
-              << bytesReceived
-              << " bytes from server: "
-              << buffer
-              << std::endl;
+    std::cout
+        << "Received: "
+        << buffer
+        << std::endl;
 
     return true;
 }
 
 int main() {
-    // Initialize Winsock.
     WSADATA wsaData;
 
     int result = WSAStartup(
@@ -72,12 +77,13 @@ int main() {
     );
 
     if (result != 0) {
-        std::cerr << "WSAStartup failed: "
-                  << result << std::endl;
+        std::cerr
+            << "WSAStartup failed."
+            << std::endl;
+
         return 1;
     }
 
-    // Create client socket.
     SOCKET clientSocket = socket(
         AF_INET,
         SOCK_STREAM,
@@ -85,14 +91,14 @@ int main() {
     );
 
     if (clientSocket == INVALID_SOCKET) {
-        std::cerr << "Socket creation failed: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Socket creation failed."
+            << std::endl;
 
         WSACleanup();
         return 1;
     }
 
-    // Configure server address.
     sockaddr_in serverAddress{};
 
     serverAddress.sin_family = AF_INET;
@@ -104,50 +110,59 @@ int main() {
         &serverAddress.sin_addr
     );
 
-    // Connect to MiniRedis.
     result = connect(
         clientSocket,
-        reinterpret_cast<sockaddr*>(&serverAddress),
+        reinterpret_cast<sockaddr*>(
+            &serverAddress
+        ),
         sizeof(serverAddress)
     );
 
     if (result == SOCKET_ERROR) {
-        std::cerr << "Connection failed: "
-                  << WSAGetLastError() << std::endl;
+        std::cerr
+            << "Connection failed: "
+            << WSAGetLastError()
+            << std::endl;
 
         closesocket(clientSocket);
         WSACleanup();
+
         return 1;
     }
 
-    std::cout << "Connected to MiniRedis."
-              << std::endl;
+    std::cout
+        << "Connected to MiniRedis."
+        << std::endl;
 
-    // Send multiple messages over the same TCP connection.
-    if (!sendAndReceive(clientSocket, "HELLO")) {
+    // RESP representation of:
+    //
+    // PING
+    //
+    // *1\r\n
+    // $4\r\n
+    // PING\r\n
+
+    const std::string pingRequest =
+        "*1\r\n"
+        "$4\r\n"
+        "PING\r\n";
+
+    if (!sendAndReceive(
+            clientSocket,
+            pingRequest
+        )) {
         closesocket(clientSocket);
         WSACleanup();
+
         return 1;
     }
 
-    if (!sendAndReceive(clientSocket, "MINIREDIS")) {
-        closesocket(clientSocket);
-        WSACleanup();
-        return 1;
-    }
-
-    if (!sendAndReceive(clientSocket, "THIRD MESSAGE")) {
-        closesocket(clientSocket);
-        WSACleanup();
-        return 1;
-    }
-
-    // Close connection.
     closesocket(clientSocket);
     WSACleanup();
 
-    std::cout << "Client connection closed."
-              << std::endl;
+    std::cout
+        << "Client connection closed."
+        << std::endl;
 
     return 0;
 }
