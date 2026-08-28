@@ -1,6 +1,8 @@
-#include <iostream>
+#include "network/TcpServer.h"
 
 int main() {
-    std::cout << "MiniRedis server starting..." << std::endl;
+    TcpServer server(6379);
+    server.start();
+
     return 0;
 }

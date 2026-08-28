@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(miniredis
     src/main.cpp
+    src/network/TcpServer.cpp
 )
 
 target_include_directories(miniredis
