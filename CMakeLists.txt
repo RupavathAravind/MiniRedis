@@ -185,3 +185,37 @@ if(MSVC)
 else()
     target_compile_options(shutdown_test_client PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(increment_command_test
+    tests/increment_command_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+)
+
+target_include_directories(increment_command_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(increment_command_test PRIVATE /W4)
+else()
+    target_compile_options(increment_command_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(atomic_increment_test
+    tests/atomic_increment_test.cpp
+    src/storage/KeyValueStore.cpp
+)
+
+target_include_directories(atomic_increment_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(atomic_increment_test PRIVATE /W4)
+else()
+    target_compile_options(atomic_increment_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()

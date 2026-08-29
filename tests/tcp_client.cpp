@@ -6,26 +6,38 @@
 
 #pragma comment(lib, "Ws2_32.lib")
 
+
 bool sendCommand(
     SOCKET socket,
     const std::string& command,
     const std::string& expected
 ) {
-    int bytesSent = send(
-        socket,
-        command.data(),
-        static_cast<int>(command.size()),
-        0
-    );
+    int totalSent = 0;
 
-    if (bytesSent == SOCKET_ERROR) {
-        std::cerr
-            << "Send failed: "
-            << WSAGetLastError()
-            << std::endl;
+    while (totalSent <
+           static_cast<int>(command.size())) {
 
-        return false;
+        int bytesSent = send(
+            socket,
+            command.data() + totalSent,
+            static_cast<int>(
+                command.size() - totalSent
+            ),
+            0
+        );
+
+        if (bytesSent == SOCKET_ERROR) {
+            std::cerr
+                << "Send failed: "
+                << WSAGetLastError()
+                << std::endl;
+
+            return false;
+        }
+
+        totalSent += bytesSent;
     }
+
 
     char buffer[4096];
 
@@ -55,10 +67,13 @@ bool sendCommand(
 
     buffer[bytesReceived] = '\0';
 
-    std::string response(buffer, bytesReceived);
+    std::string response(
+        buffer,
+        bytesReceived
+    );
 
     std::cout
-        << "Command: "
+        << "Command:\n"
         << command
         << "Response: "
         << response
@@ -77,7 +92,9 @@ bool sendCommand(
     return true;
 }
 
+
 int main() {
+
     // ---------------------------------------------------------
     // Initialize Winsock
     // ---------------------------------------------------------
@@ -96,6 +113,7 @@ int main() {
 
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // Create socket
@@ -117,20 +135,25 @@ int main() {
         return 1;
     }
 
+
     // ---------------------------------------------------------
     // Server address
     // ---------------------------------------------------------
 
     sockaddr_in serverAddress{};
 
-    serverAddress.sin_family = AF_INET;
-    serverAddress.sin_port = htons(6379);
+    serverAddress.sin_family =
+        AF_INET;
+
+    serverAddress.sin_port =
+        htons(6379);
 
     inet_pton(
         AF_INET,
         "127.0.0.1",
         &serverAddress.sin_addr
     );
+
 
     // ---------------------------------------------------------
     // Connect
@@ -145,6 +168,7 @@ int main() {
     );
 
     if (result == SOCKET_ERROR) {
+
         std::cerr
             << "Connection failed: "
             << WSAGetLastError()
@@ -160,19 +184,27 @@ int main() {
         << "Connected to MiniRedis."
         << std::endl;
 
+
+    // =========================================================
+    // Existing command tests
+    // =========================================================
+
     // ---------------------------------------------------------
     // PING
     // ---------------------------------------------------------
 
     if (!sendCommand(
             clientSocket,
+
             "*1\r\n"
             "$4\r\n"
             "PING\r\n",
+
             "+PONG\r\n"
         )) {
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // SET name Prashanth
@@ -180,6 +212,7 @@ int main() {
 
     if (!sendCommand(
             clientSocket,
+
             "*3\r\n"
             "$3\r\n"
             "SET\r\n"
@@ -187,10 +220,12 @@ int main() {
             "name\r\n"
             "$9\r\n"
             "Prashanth\r\n",
+
             "+OK\r\n"
         )) {
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // GET name
@@ -198,16 +233,19 @@ int main() {
 
     if (!sendCommand(
             clientSocket,
+
             "*2\r\n"
             "$3\r\n"
             "GET\r\n"
             "$4\r\n"
             "name\r\n",
+
             "$9\r\n"
             "Prashanth\r\n"
         )) {
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // EXISTS name
@@ -215,15 +253,18 @@ int main() {
 
     if (!sendCommand(
             clientSocket,
+
             "*2\r\n"
             "$6\r\n"
             "EXISTS\r\n"
             "$4\r\n"
             "name\r\n",
+
             ":1\r\n"
         )) {
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // DEL name
@@ -231,15 +272,18 @@ int main() {
 
     if (!sendCommand(
             clientSocket,
+
             "*2\r\n"
             "$3\r\n"
             "DEL\r\n"
             "$4\r\n"
             "name\r\n",
+
             ":1\r\n"
         )) {
         return 1;
     }
+
 
     // ---------------------------------------------------------
     // GET name after deletion
@@ -247,21 +291,168 @@ int main() {
 
     if (!sendCommand(
             clientSocket,
+
             "*2\r\n"
             "$3\r\n"
             "GET\r\n"
             "$4\r\n"
             "name\r\n",
+
             "$-1\r\n"
         )) {
         return 1;
     }
 
+
+    // =========================================================
+    // M6: INCR / DECR tests
+    // =========================================================
+
+    // ---------------------------------------------------------
+    // SET counter 10
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*3\r\n"
+            "$3\r\n"
+            "SET\r\n"
+            "$7\r\n"
+            "counter\r\n"
+            "$2\r\n"
+            "10\r\n",
+
+            "+OK\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // INCR counter -> 11
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*2\r\n"
+            "$4\r\n"
+            "INCR\r\n"
+            "$7\r\n"
+            "counter\r\n",
+
+            ":11\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // INCR counter -> 12
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*2\r\n"
+            "$4\r\n"
+            "INCR\r\n"
+            "$7\r\n"
+            "counter\r\n",
+
+            ":12\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // DECR counter -> 11
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*2\r\n"
+            "$4\r\n"
+            "DECR\r\n"
+            "$7\r\n"
+            "counter\r\n",
+
+            ":11\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // GET counter -> 11
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*2\r\n"
+            "$3\r\n"
+            "GET\r\n"
+            "$7\r\n"
+            "counter\r\n",
+
+            "$2\r\n"
+            "11\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // Invalid numeric value
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*3\r\n"
+            "$3\r\n"
+            "SET\r\n"
+            "$5\r\n"
+            "title\r\n"
+            "$5\r\n"
+            "hello\r\n",
+
+            "+OK\r\n"
+        )) {
+        return 1;
+    }
+
+
+    // ---------------------------------------------------------
+    // INCR non-numeric value
+    // ---------------------------------------------------------
+
+    if (!sendCommand(
+            clientSocket,
+
+            "*2\r\n"
+            "$4\r\n"
+            "INCR\r\n"
+            "$5\r\n"
+            "title\r\n",
+
+            "-ERR value is not an integer\r\n"
+        )) {
+        return 1;
+    }
+
+
     std::cout
         << "All MiniRedis command tests passed."
         << std::endl;
 
+
     closesocket(clientSocket);
+
     WSACleanup();
 
     return 0;

@@ -34,5 +34,15 @@ private:
         const std::vector<RespValue>& arguments
     );
 
+    RespValue handleIncr(
+        const std::vector<RespValue>& arguments
+    );
+
+    RespValue handleDecr(
+        const std::vector<RespValue>& arguments
+    );
+
     KeyValueStore& store_;
 };
+
+    

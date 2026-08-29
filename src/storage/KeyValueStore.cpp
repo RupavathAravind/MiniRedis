@@ -1,4 +1,5 @@
 #include "storage/KeyValueStore.h"
+#include <charconv>
 
 bool KeyValueStore::set(
     const std::string& key,
@@ -63,4 +64,105 @@ std::size_t KeyValueStore::size() const {
     std::lock_guard<std::mutex> lock(mutex_);
 
     return data_.size();
+}
+
+bool KeyValueStore::increment(
+    const std::string& key,
+    long long& result
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    auto iterator = data_.find(key);
+
+    if (iterator == data_.end()) {
+        iterator =
+            data_.emplace(
+                key,
+                "0"
+            ).first;
+    }
+
+    long long value = 0;
+
+    const std::string& storedValue =
+        iterator->second;
+
+    const char* begin =
+        storedValue.data();
+
+    const char* end =
+        begin + storedValue.size();
+
+    auto parseResult =
+        std::from_chars(
+            begin,
+            end,
+            value
+        );
+
+    if (parseResult.ec != std::errc() ||
+        parseResult.ptr != end) {
+
+        return false;
+    }
+
+    ++value;
+
+    iterator->second =
+        std::to_string(value);
+
+    result = value;
+
+    return true;
+}
+
+
+bool KeyValueStore::decrement(
+    const std::string& key,
+    long long& result
+) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    auto iterator = data_.find(key);
+
+    if (iterator == data_.end()) {
+        iterator =
+            data_.emplace(
+                key,
+                "0"
+            ).first;
+    }
+
+    long long value = 0;
+
+    const std::string& storedValue =
+        iterator->second;
+
+    const char* begin =
+        storedValue.data();
+
+    const char* end =
+        begin + storedValue.size();
+
+    auto parseResult =
+        std::from_chars(
+            begin,
+            end,
+            value
+        );
+
+    if (parseResult.ec != std::errc() ||
+        parseResult.ptr != end) {
+
+        return false;
+    }
+
+    --value;
+
+    iterator->second =
+        std::to_string(value);
+
+    result = value;
+
+    return true;
 }

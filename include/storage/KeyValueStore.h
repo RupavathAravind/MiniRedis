@@ -30,6 +30,16 @@ public:
 
     std::size_t size() const;
 
+    bool increment(
+        const std::string& key,
+        long long& result
+    );
+
+    bool decrement(
+        const std::string& key,
+        long long& result
+    );
+
 private:
     mutable std::mutex mutex_;
 

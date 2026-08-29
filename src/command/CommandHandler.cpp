@@ -70,6 +70,14 @@ RespValue CommandHandler::execute(
         return handleExists(arguments);
     }
 
+    if (command == "INCR") {
+        return handleIncr(arguments);
+    }
+
+    if (command == "DECR") {
+        return handleDecr(arguments);
+    }
+
     return RespValue::error(
         "ERR unknown command '" +
         command +
@@ -236,4 +244,86 @@ RespValue CommandHandler::handleExists(
     return RespValue::integer(
         exists ? 1 : 0
     );
+}
+
+// ============================================================
+// INCR
+// ============================================================
+
+RespValue CommandHandler::handleIncr(
+    const std::vector<RespValue>& arguments
+) {
+    if (arguments.size() != 2) {
+        return RespValue::error(
+            "ERR wrong number of arguments for 'incr' command"
+        );
+    }
+
+    if (arguments[1].type() !=
+        RespType::BulkString) {
+
+        return RespValue::error(
+            "ERR key must be a bulk string"
+        );
+    }
+
+    const std::string& key =
+        arguments[1].stringValue();
+
+    long long result = 0;
+
+    bool success =
+        store_.increment(
+            key,
+            result
+        );
+
+    if (!success) {
+        return RespValue::error(
+            "ERR value is not an integer"
+        );
+    }
+
+    return RespValue::integer(result);
+}
+
+// ============================================================
+// DECR
+// ============================================================
+
+RespValue CommandHandler::handleDecr(
+    const std::vector<RespValue>& arguments
+) {
+    if (arguments.size() != 2) {
+        return RespValue::error(
+            "ERR wrong number of arguments for 'decr' command"
+        );
+    }
+
+    if (arguments[1].type() !=
+        RespType::BulkString) {
+
+        return RespValue::error(
+            "ERR key must be a bulk string"
+        );
+    }
+
+    const std::string& key =
+        arguments[1].stringValue();
+
+    long long result = 0;
+
+    bool success =
+        store_.decrement(
+            key,
+            result
+        );
+
+    if (!success) {
+        return RespValue::error(
+            "ERR value is not an integer"
+        );
+    }
+
+    return RespValue::integer(result);
 }
