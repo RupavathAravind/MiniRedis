@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,6 +31,8 @@ public:
     std::size_t size() const;
 
 private:
+    mutable std::mutex mutex_;
+
     std::unordered_map<
         std::string,
         std::string

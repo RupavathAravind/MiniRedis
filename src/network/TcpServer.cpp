@@ -1,70 +1,160 @@
 #include "network/TcpServer.h"
 
-#include "command/CommandHandler.h"
-#include "protocol/RespParser.h"
-#include "protocol/RespSerializer.h"
+#include "network/ClientSession.h"
+#include "storage/KeyValueStore.h"
 
+#include <atomic>
 #include <iostream>
-#include <string>
+#include <thread>
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
-
-#include "storage/KeyValueStore.h"
 
 #pragma comment(lib, "Ws2_32.lib")
 
 namespace {
 
-bool sendAll(
-    SOCKET socket,
-    const std::string& data
-) {
-    std::size_t totalSent = 0;
+std::atomic<bool> serverRunning{true};
 
-    while (totalSent < data.size()) {
-        int bytesSent = send(
-            socket,
-            data.data() + totalSent,
-            static_cast<int>(
-                data.size() - totalSent
-            ),
-            0
-        );
+SOCKET listeningSocket = INVALID_SOCKET;
 
-        if (bytesSent == SOCKET_ERROR) {
-            std::cerr
-                << "Send failed with error: "
-                << WSAGetLastError()
-                << std::endl;
+TcpServer* activeServer = nullptr;
 
-            return false;
+
+// ---------------------------------------------------------
+// Ctrl+C handler
+// ---------------------------------------------------------
+
+BOOL WINAPI consoleHandler(DWORD signal) {
+
+    if (signal == CTRL_C_EVENT) {
+
+        std::cout
+            << "\nShutdown signal received."
+            << std::endl;
+
+        serverRunning.store(false);
+
+        if (activeServer != nullptr) {
+            // The server will perform the actual cleanup.
         }
 
-        totalSent +=
-            static_cast<std::size_t>(
-                bytesSent
-            );
+        if (listeningSocket != INVALID_SOCKET) {
+
+            closesocket(listeningSocket);
+
+            listeningSocket =
+                INVALID_SOCKET;
+        }
+
+        return TRUE;
     }
 
-    return true;
+    return FALSE;
 }
 
 } // namespace
+
 
 TcpServer::TcpServer(int port)
     : port_(port) {
 }
 
+
+void TcpServer::addClient(
+    SOCKET clientSocket
+) {
+    std::lock_guard<std::mutex> lock(
+        clientsMutex_
+    );
+
+    clientSockets_.push_back(
+        clientSocket
+    );
+}
+
+
+void TcpServer::removeClient(
+    SOCKET clientSocket
+) {
+    std::lock_guard<std::mutex> lock(
+        clientsMutex_
+    );
+
+    for (auto iterator =
+             clientSockets_.begin();
+         iterator != clientSockets_.end();
+         ++iterator) {
+
+        if (*iterator == clientSocket) {
+
+            clientSockets_.erase(
+                iterator
+            );
+
+            return;
+        }
+    }
+}
+
+
+void TcpServer::closeAllClients() {
+
+    std::lock_guard<std::mutex> lock(
+        clientsMutex_
+    );
+
+    for (SOCKET socket :
+         clientSockets_) {
+
+        if (socket != INVALID_SOCKET) {
+
+            shutdown(
+                socket,
+                SD_BOTH
+            );
+
+            closesocket(socket);
+        }
+    }
+
+    clientSockets_.clear();
+}
+
+
 void TcpServer::start() {
+
+    serverRunning.store(true);
+
+    activeServer = this;
+
     std::cout
         << "MiniRedis TCP server starting on port "
         << port_
         << "..."
         << std::endl;
 
+
     // ---------------------------------------------------------
-    // 1. Initialize Winsock
+    // 1. Register Ctrl+C handler
+    // ---------------------------------------------------------
+
+    if (!SetConsoleCtrlHandler(
+            consoleHandler,
+            TRUE)) {
+
+        std::cerr
+            << "Failed to register console handler."
+            << std::endl;
+
+        activeServer = nullptr;
+
+        return;
+    }
+
+
+    // ---------------------------------------------------------
+    // 2. Initialize Winsock
     // ---------------------------------------------------------
 
     WSADATA wsaData;
@@ -75,10 +165,19 @@ void TcpServer::start() {
     );
 
     if (result != 0) {
+
         std::cerr
             << "WSAStartup failed with error: "
             << result
             << std::endl;
+
+        SetConsoleCtrlHandler(
+            consoleHandler,
+            FALSE
+        );
+
+        activeServer = nullptr;
+
         return;
     }
 
@@ -86,8 +185,9 @@ void TcpServer::start() {
         << "Winsock initialized successfully."
         << std::endl;
 
+
     // ---------------------------------------------------------
-    // 2. Create TCP socket
+    // 3. Create server socket
     // ---------------------------------------------------------
 
     SOCKET serverSocket = socket(
@@ -97,50 +197,82 @@ void TcpServer::start() {
     );
 
     if (serverSocket == INVALID_SOCKET) {
+
         std::cerr
             << "Socket creation failed with error: "
             << WSAGetLastError()
             << std::endl;
 
         WSACleanup();
+
+        SetConsoleCtrlHandler(
+            consoleHandler,
+            FALSE
+        );
+
+        activeServer = nullptr;
+
         return;
     }
+
+    listeningSocket = serverSocket;
 
     std::cout
         << "TCP socket created successfully."
         << std::endl;
 
+
     // ---------------------------------------------------------
-    // 3. Configure server address
+    // 4. Configure server address
     // ---------------------------------------------------------
 
     sockaddr_in serverAddress{};
 
-    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_family =
+        AF_INET;
+
     serverAddress.sin_addr.s_addr =
         htonl(INADDR_ANY);
 
     serverAddress.sin_port =
-        htons(static_cast<u_short>(port_));
+        htons(
+            static_cast<u_short>(port_)
+        );
+
 
     // ---------------------------------------------------------
-    // 4. Bind
+    // 5. Bind
     // ---------------------------------------------------------
 
     result = bind(
         serverSocket,
-        reinterpret_cast<sockaddr*>(&serverAddress),
+        reinterpret_cast<sockaddr*>(
+            &serverAddress
+        ),
         sizeof(serverAddress)
     );
 
     if (result == SOCKET_ERROR) {
+
         std::cerr
             << "Bind failed with error: "
             << WSAGetLastError()
             << std::endl;
 
         closesocket(serverSocket);
+
+        listeningSocket =
+            INVALID_SOCKET;
+
         WSACleanup();
+
+        SetConsoleCtrlHandler(
+            consoleHandler,
+            FALSE
+        );
+
+        activeServer = nullptr;
+
         return;
     }
 
@@ -150,8 +282,9 @@ void TcpServer::start() {
         << " successfully."
         << std::endl;
 
+
     // ---------------------------------------------------------
-    // 5. Listen
+    // 6. Listen
     // ---------------------------------------------------------
 
     result = listen(
@@ -160,13 +293,26 @@ void TcpServer::start() {
     );
 
     if (result == SOCKET_ERROR) {
+
         std::cerr
             << "Listen failed with error: "
             << WSAGetLastError()
             << std::endl;
 
         closesocket(serverSocket);
+
+        listeningSocket =
+            INVALID_SOCKET;
+
         WSACleanup();
+
+        SetConsoleCtrlHandler(
+            consoleHandler,
+            FALSE
+        );
+
+        activeServer = nullptr;
+
         return;
     }
 
@@ -175,25 +321,39 @@ void TcpServer::start() {
         << std::endl;
 
 
-    // Shared database for all clients.
-    KeyValueStore store;
-    CommandHandler commandHandler(store);
     // ---------------------------------------------------------
-    // 6. Accept clients
+    // Shared database
     // ---------------------------------------------------------
 
-    while (true) {
+    KeyValueStore store;
+
+
+    // ---------------------------------------------------------
+    // 7. Accept clients
+    // ---------------------------------------------------------
+
+    while (serverRunning.load()) {
+
         sockaddr_in clientAddress{};
+
         int clientAddressLength =
             sizeof(clientAddress);
 
         SOCKET clientSocket = accept(
             serverSocket,
-            reinterpret_cast<sockaddr*>(&clientAddress),
+            reinterpret_cast<sockaddr*>(
+                &clientAddress
+            ),
             &clientAddressLength
         );
 
-        if (clientSocket == INVALID_SOCKET) {
+        if (clientSocket ==
+            INVALID_SOCKET) {
+
+            if (!serverRunning.load()) {
+                break;
+            }
+
             std::cerr
                 << "Accept failed with error: "
                 << WSAGetLastError()
@@ -203,131 +363,112 @@ void TcpServer::start() {
         }
 
         std::cout
-            << "Client connected successfully."
+            << "Client connected."
             << std::endl;
 
+
         // -----------------------------------------------------
-        // 7. RESP parser for this client
+        // Register client socket
         // -----------------------------------------------------
 
-        RespParser parser;
+        addClient(clientSocket);
 
-        while (true) {
-            char buffer[4096];
 
-            int bytesReceived = recv(
-                clientSocket,
-                buffer,
-                sizeof(buffer),
-                0
-            );
+        // -----------------------------------------------------
+        // Create client thread
+        // -----------------------------------------------------
 
-            if (bytesReceived == SOCKET_ERROR) {
-                std::cerr
-                    << "Receive failed with error: "
-                    << WSAGetLastError()
-                    << std::endl;
+        clientThreads_.emplace_back(
+            [this, clientSocket, &store]() {
 
-                break;
-            }
+                ClientSession session(
+                    clientSocket,
+                    store,
 
-            if (bytesReceived == 0) {
-                std::cout
-                    << "Client disconnected."
-                    << std::endl;
+                    [this](SOCKET socket) {
 
-                break;
-            }
+                        removeClient(socket);
 
-            // -------------------------------------------------
-            // Add received bytes to RESP parser.
-            // -------------------------------------------------
-
-            parser.append(
-                buffer,
-                static_cast<std::size_t>(
-                    bytesReceived
-                )
-            );
-
-            // -------------------------------------------------
-            // Parse every complete request currently available.
-            // -------------------------------------------------
-
-            while (true) {
-                RespValue request;
-
-                ParseResult parseResult =
-                    parser.parse(request);
-
-                if (parseResult ==
-                    ParseResult::Incomplete) {
-                    break;
-                }
-
-                if (parseResult ==
-                    ParseResult::Error) {
-
-                    RespValue error =
-                        RespValue::error(
-                            "ERR protocol error"
+                        shutdown(
+                            socket,
+                            SD_BOTH
                         );
 
-                    std::string response =
-                        RespSerializer::serialize(
-                            error
-                        );
+                        closesocket(socket);
+                    }
+                );
 
-                    sendAll(
-                        clientSocket,
-                        response
-                    );
-
-                    break;
-                }
-
-                // -------------------------------------------------
-                // Execute command.
-                // -------------------------------------------------
-
-                RespValue responseValue =
-                    commandHandler.execute(
-                        request
-                    );
-
-                // -------------------------------------------------
-                // Serialize response.
-                // -------------------------------------------------
-
-                std::string response =
-                    RespSerializer::serialize(
-                        responseValue
-                    );
-
-                // -------------------------------------------------
-                // Send response.
-                // -------------------------------------------------
-
-                if (!sendAll(
-                        clientSocket,
-                        response
-                    )) {
-                    break;
-                }
-
-                std::cout
-                    << "Processed RESP command."
-                    << std::endl;
+                session.run();
             }
-        }
-
-        closesocket(clientSocket);
-
-        std::cout
-            << "Client connection closed."
-            << std::endl;
+        );
     }
 
-    closesocket(serverSocket);
+
+    // ---------------------------------------------------------
+    // 8. Stop accepting clients
+    // ---------------------------------------------------------
+
+    std::cout
+        << "Stopping server..."
+        << std::endl;
+
+
+    if (serverSocket != INVALID_SOCKET) {
+
+        closesocket(serverSocket);
+
+        serverSocket =
+            INVALID_SOCKET;
+
+        listeningSocket =
+            INVALID_SOCKET;
+    }
+
+
+    // ---------------------------------------------------------
+    // 9. Close active client sockets
+    // ---------------------------------------------------------
+
+    std::cout
+        << "Closing active client connections..."
+        << std::endl;
+
+    closeAllClients();
+
+
+    // ---------------------------------------------------------
+    // 10. Wait for client threads
+    // ---------------------------------------------------------
+
+    std::cout
+        << "Waiting for client threads to finish..."
+        << std::endl;
+
+    for (auto& thread :
+         clientThreads_) {
+
+        if (thread.joinable()) {
+            thread.join();
+        }
+    }
+
+
+    // ---------------------------------------------------------
+    // 11. Cleanup
+    // ---------------------------------------------------------
+
+    clientThreads_.clear();
+
     WSACleanup();
+
+    SetConsoleCtrlHandler(
+        consoleHandler,
+        FALSE
+    );
+
+    activeServer = nullptr;
+
+    std::cout
+        << "MiniRedis server shutdown complete."
+        << std::endl;
 }

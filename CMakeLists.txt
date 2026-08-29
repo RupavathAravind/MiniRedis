@@ -22,6 +22,7 @@ add_executable(miniredis
     src/protocol/RespParser.cpp
     src/command/CommandHandler.cpp
     src/storage/KeyValueStore.cpp
+    src/network/ClientSession.cpp
 )
 
 target_include_directories(miniredis
@@ -140,4 +141,47 @@ if(MSVC)
     target_compile_options(command_handler_test PRIVATE /W4)
 else()
     target_compile_options(command_handler_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ============================================================
+# Shared State Integration Test
+# ============================================================
+
+add_executable(shared_state_test
+    tests/shared_state_test.cpp
+)
+
+target_include_directories(shared_state_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(shared_state_test PRIVATE /W4)
+else()
+    target_compile_options(shared_state_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ============================================================
+# Concurrency Stress Test
+# ============================================================
+
+add_executable(concurrency_test
+    tests/concurrency_test.cpp
+)
+
+if(MSVC)
+    target_compile_options(concurrency_test PRIVATE /W4)
+else()
+    target_compile_options(concurrency_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(shutdown_test_client
+    tests/shutdown_test_client.cpp
+)
+
+if(MSVC)
+    target_compile_options(shutdown_test_client PRIVATE /W4)
+else()
+    target_compile_options(shutdown_test_client PRIVATE -Wall -Wextra -Wpedantic)
 endif()
