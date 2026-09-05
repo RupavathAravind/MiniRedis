@@ -5,6 +5,8 @@ project(MiniRedis
     LANGUAGES CXX
 )
 
+enable_testing()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -23,6 +25,7 @@ add_executable(miniredis
     src/command/CommandHandler.cpp
     src/storage/KeyValueStore.cpp
     src/network/ClientSession.cpp
+    src/persistence/AofManager.cpp
 )
 
 target_include_directories(miniredis
@@ -130,6 +133,7 @@ add_executable(command_handler_test
     src/command/CommandHandler.cpp
     src/storage/KeyValueStore.cpp
     src/protocol/RespValue.cpp
+    src/persistence/AofManager.cpp
 )
 
 target_include_directories(command_handler_test
@@ -191,6 +195,7 @@ add_executable(increment_command_test
     src/command/CommandHandler.cpp
     src/storage/KeyValueStore.cpp
     src/protocol/RespValue.cpp
+    src/persistence/AofManager.cpp
 )
 
 target_include_directories(increment_command_test
@@ -219,3 +224,129 @@ if(MSVC)
 else()
     target_compile_options(atomic_increment_test PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(ttl_test
+    tests/ttl_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+    src/protocol/RespParser.cpp
+    src/protocol/RespSerializer.cpp
+    src/persistence/AofManager.cpp
+)
+
+target_include_directories(ttl_test
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+)
+
+if(MSVC)
+    target_compile_options(ttl_test PRIVATE /W4)
+else()
+    target_compile_options(ttl_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(hash_command_test
+    tests/hash_command_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+    src/protocol/RespParser.cpp
+    src/protocol/RespSerializer.cpp
+    src/persistence/AofManager.cpp
+)
+
+target_include_directories(hash_command_test
+    PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+add_executable(
+    list_command_test
+    tests/list_command_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+    src/protocol/RespParser.cpp
+    src/protocol/RespSerializer.cpp
+    src/persistence/AofManager.cpp
+)
+
+target_include_directories(
+    list_command_test
+    PRIVATE
+    include
+)
+
+add_executable(
+    aof_manager_test
+    tests/aof_manager_test.cpp
+    src/persistence/AofManager.cpp
+)
+
+target_include_directories(
+    aof_manager_test
+    PRIVATE
+    include
+)
+
+add_executable(
+    aof_recovery_test
+    tests/aof_recovery_test.cpp
+    src/command/CommandHandler.cpp
+    src/storage/KeyValueStore.cpp
+    src/protocol/RespValue.cpp
+    src/protocol/RespParser.cpp
+    src/protocol/RespSerializer.cpp
+    src/persistence/AofManager.cpp
+)
+
+target_include_directories(
+    aof_recovery_test
+    PRIVATE
+    include
+)
+
+add_test(NAME resp_serializer_test
+    COMMAND resp_serializer_test
+)
+
+add_test(NAME resp_parser_test
+    COMMAND resp_parser_test
+)
+
+add_test(NAME key_value_store_test
+    COMMAND key_value_store_test
+)
+
+add_test(NAME command_handler_test
+    COMMAND command_handler_test
+)
+
+# add_test(NAME concurrency_test
+#     COMMAND concurrency_test
+# )
+
+add_test(NAME increment_command_test
+    COMMAND increment_command_test
+)
+
+add_test(NAME atomic_increment_test
+    COMMAND atomic_increment_test
+)
+
+add_test(NAME ttl_test
+    COMMAND ttl_test
+)
+
+add_test(NAME hash_command_test
+    COMMAND hash_command_test
+)
+
+add_test(NAME list_command_test
+    COMMAND list_command_test
+)
+
+add_test(NAME aof_manager_test
+    COMMAND aof_manager_test
+)

@@ -49,10 +49,12 @@ bool sendAll(
 ClientSession::ClientSession(
     SOCKET clientSocket,
     KeyValueStore& store,
+    AofManager& aof,
     CloseCallback closeCallback
 )
     : clientSocket_(clientSocket),
       store_(store),
+      aof_(aof),
       closeCallback_(std::move(closeCallback)) {
 }
 
@@ -65,7 +67,10 @@ void ClientSession::run() {
 
     RespParser parser;
 
-    CommandHandler commandHandler(store_);
+    CommandHandler commandHandler(
+        store_,
+        &aof_
+    );
 
     while (true) {
 

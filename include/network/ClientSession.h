@@ -1,6 +1,7 @@
 #pragma once
 
 #include "storage/KeyValueStore.h"
+#include "persistence/AofManager.h"
 
 #include <functional>
 
@@ -14,6 +15,7 @@ public:
     ClientSession(
         SOCKET clientSocket,
         KeyValueStore& store,
+        AofManager& aof,
         CloseCallback closeCallback
     );
 
@@ -21,6 +23,10 @@ public:
 
 private:
     SOCKET clientSocket_;
+
     KeyValueStore& store_;
+
+    AofManager& aof_;
+
     CloseCallback closeCallback_;
 };

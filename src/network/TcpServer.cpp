@@ -1,7 +1,11 @@
 #include "network/TcpServer.h"
 
+#include "protocol/RespParser.h"
+#include "protocol/RespValue.h"
+#include "command/CommandHandler.h"
 #include "network/ClientSession.h"
 #include "storage/KeyValueStore.h"
+#include "persistence/AofManager.h"
 
 #include <atomic>
 #include <iostream>
@@ -327,6 +331,82 @@ void TcpServer::start() {
 
     KeyValueStore store;
 
+    AofManager aof(
+        "appendonly.aof"
+    );
+
+    // ---------------------------------------------------------
+    // AOF Recovery
+    // ---------------------------------------------------------
+
+    std::string persistedCommands;
+
+    if (!aof.load(persistedCommands)) {
+
+        std::cerr
+            << "Failed to load AOF file."
+            << std::endl;
+
+    } else if (!persistedCommands.empty()) {
+
+        std::cout
+            << "AOF file loaded successfully."
+            << std::endl;
+
+        RespParser recoveryParser;
+
+        recoveryParser.append(
+            persistedCommands.data(),
+            persistedCommands.size()
+        );
+
+        CommandHandler recoveryHandler(
+            store,
+            nullptr
+        );
+
+        while (true) {
+
+            RespValue request;
+
+            ParseResult parseResult =
+                recoveryParser.parse(request);
+
+            if (parseResult ==
+                ParseResult::Incomplete) {
+
+                break;
+            }
+
+            if (parseResult ==
+                ParseResult::Error) {
+
+                std::cerr
+                    << "AOF recovery stopped: "
+                    << "invalid RESP data."
+                    << std::endl;
+
+                break;
+            }
+
+            RespValue response =
+                recoveryHandler.execute(
+                    request
+                );
+
+            if (response.type() ==
+                RespType::Error) {
+
+                std::cerr
+                    << "AOF recovery command failed."
+                    << std::endl;
+            }
+        }
+
+        std::cout
+            << "AOF recovery completed."
+            << std::endl;
+    }
 
     // ---------------------------------------------------------
     // 7. Accept clients
@@ -379,11 +459,12 @@ void TcpServer::start() {
         // -----------------------------------------------------
 
         clientThreads_.emplace_back(
-            [this, clientSocket, &store]() {
+            [this, clientSocket, &store, &aof]() {
 
                 ClientSession session(
                     clientSocket,
                     store,
+                    aof,
 
                     [this](SOCKET socket) {
 

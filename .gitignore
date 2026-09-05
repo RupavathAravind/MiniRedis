@@ -1,7 +1,32 @@
+# CMake build files
 build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Visual Studio
+.vs/
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.user
+
+# Compiled binaries
+*.exe
+*.dll
+*.lib
+*.obj
+
+# Debug/Release output
+Debug/
+Release/
+
+# IDE
 .vscode/
 .idea/
-*.exe
-*.obj
-*.pdb
-*.ilk
+
+# OS files
+.DS_Store
+Thumbs.db
