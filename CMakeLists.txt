@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(MiniRedis
-    VERSION 1.0
+    VERSION 1.1
     LANGUAGES CXX
 )
 
@@ -11,342 +11,113 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Default to an optimised build for single-config generators.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# The tests use assert(), so keep assertions enabled in Release builds too.
+foreach(flags_var CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_MINSIZEREL)
+    string(REPLACE "/DNDEBUG" "" ${flags_var} "${${flags_var}}")
+    string(REPLACE "-DNDEBUG" "" ${flags_var} "${${flags_var}}")
+endforeach()
+
+find_package(Threads REQUIRED)
+
+function(miniredis_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
 
 # ============================================================
-# MiniRedis Server
+# Core library: protocol, commands, storage, persistence, network
 # ============================================================
 
-add_executable(miniredis
-    src/main.cpp
-    src/network/TcpServer.cpp
+add_library(miniredis_core STATIC
     src/protocol/RespValue.cpp
     src/protocol/RespSerializer.cpp
     src/protocol/RespParser.cpp
     src/command/CommandHandler.cpp
     src/storage/KeyValueStore.cpp
+    src/persistence/AofManager.cpp
     src/network/ClientSession.cpp
-    src/persistence/AofManager.cpp
+    src/network/TcpServer.cpp
 )
 
-target_include_directories(miniredis
-    PRIVATE
+target_include_directories(miniredis_core
+    PUBLIC
         ${PROJECT_SOURCE_DIR}/include
 )
 
-if(MSVC)
-    target_compile_options(miniredis PRIVATE /W4)
-else()
-    target_compile_options(miniredis PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(miniredis_core PUBLIC Threads::Threads)
+
+if(WIN32)
+    target_link_libraries(miniredis_core PUBLIC ws2_32)
 endif()
 
+miniredis_warnings(miniredis_core)
 
 # ============================================================
-# TCP Test Client
+# Server
 # ============================================================
 
-add_executable(tcp_test_client
-    tests/tcp_client.cpp
-)
-
-target_include_directories(tcp_test_client
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(tcp_test_client PRIVATE /W4)
-else()
-    target_compile_options(tcp_test_client PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
+add_executable(miniredis src/main.cpp)
+target_link_libraries(miniredis PRIVATE miniredis_core)
+miniredis_warnings(miniredis)
 
 # ============================================================
-# RESP Serializer Tests
+# Benchmark (load generator)
 # ============================================================
 
-add_executable(resp_serializer_test
-    tests/resp_serializer_test.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespSerializer.cpp
-)
-
-target_include_directories(resp_serializer_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(resp_serializer_test PRIVATE /W4)
-else()
-    target_compile_options(resp_serializer_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
+add_executable(miniredis_benchmark tests/benchmark.cpp)
+target_link_libraries(miniredis_benchmark PRIVATE miniredis_core)
+miniredis_warnings(miniredis_benchmark)
 
 # ============================================================
-# RESP Parser Tests
+# Tests (registered with CTest)
 # ============================================================
 
-add_executable(resp_parser_test
-    tests/resp_parser_test.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespParser.cpp
-)
-
-target_include_directories(resp_parser_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(resp_parser_test PRIVATE /W4)
-else()
-    target_compile_options(resp_parser_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-
-# ============================================================
-# Key-Value Store Tests
-# ============================================================
-
-add_executable(key_value_store_test
-    tests/key_value_store_test.cpp
-    src/storage/KeyValueStore.cpp
-)
-
-target_include_directories(key_value_store_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(key_value_store_test PRIVATE /W4)
-else()
-    target_compile_options(key_value_store_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# ============================================================
-# Command Handler Tests
-# ============================================================
-
-add_executable(command_handler_test
-    tests/command_handler_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/persistence/AofManager.cpp
-)
-
-target_include_directories(command_handler_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(command_handler_test PRIVATE /W4)
-else()
-    target_compile_options(command_handler_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# ============================================================
-# Shared State Integration Test
-# ============================================================
-
-add_executable(shared_state_test
-    tests/shared_state_test.cpp
-)
-
-target_include_directories(shared_state_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(shared_state_test PRIVATE /W4)
-else()
-    target_compile_options(shared_state_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# ============================================================
-# Concurrency Stress Test
-# ============================================================
-
-add_executable(concurrency_test
-    tests/concurrency_test.cpp
-)
-
-if(MSVC)
-    target_compile_options(concurrency_test PRIVATE /W4)
-else()
-    target_compile_options(concurrency_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_executable(shutdown_test_client
-    tests/shutdown_test_client.cpp
-)
-
-if(MSVC)
-    target_compile_options(shutdown_test_client PRIVATE /W4)
-else()
-    target_compile_options(shutdown_test_client PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_executable(increment_command_test
-    tests/increment_command_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/persistence/AofManager.cpp
-)
-
-target_include_directories(increment_command_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(increment_command_test PRIVATE /W4)
-else()
-    target_compile_options(increment_command_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_executable(atomic_increment_test
-    tests/atomic_increment_test.cpp
-    src/storage/KeyValueStore.cpp
-)
-
-target_include_directories(atomic_increment_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(atomic_increment_test PRIVATE /W4)
-else()
-    target_compile_options(atomic_increment_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_executable(ttl_test
-    tests/ttl_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespParser.cpp
-    src/protocol/RespSerializer.cpp
-    src/persistence/AofManager.cpp
-)
-
-target_include_directories(ttl_test
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-)
-
-if(MSVC)
-    target_compile_options(ttl_test PRIVATE /W4)
-else()
-    target_compile_options(ttl_test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-add_executable(hash_command_test
-    tests/hash_command_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespParser.cpp
-    src/protocol/RespSerializer.cpp
-    src/persistence/AofManager.cpp
-)
-
-target_include_directories(hash_command_test
-    PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-add_executable(
+set(MINIREDIS_TESTS
+    resp_serializer_test
+    resp_parser_test
+    key_value_store_test
+    command_handler_test
+    increment_command_test
+    atomic_increment_test
+    ttl_test
+    ttl_sweep_test
+    store_concurrency_test
+    hash_command_test
     list_command_test
-    tests/list_command_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespParser.cpp
-    src/protocol/RespSerializer.cpp
-    src/persistence/AofManager.cpp
-)
-
-target_include_directories(
-    list_command_test
-    PRIVATE
-    include
-)
-
-add_executable(
     aof_manager_test
-    tests/aof_manager_test.cpp
-    src/persistence/AofManager.cpp
+    server_test
 )
 
-target_include_directories(
-    aof_manager_test
-    PRIVATE
-    include
-)
+foreach(test_name IN LISTS MINIREDIS_TESTS)
+    add_executable(${test_name} tests/${test_name}.cpp)
+    target_link_libraries(${test_name} PRIVATE miniredis_core)
+    miniredis_warnings(${test_name})
+    add_test(NAME ${test_name} COMMAND ${test_name})
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 120)
+endforeach()
 
-add_executable(
-    aof_recovery_test
-    tests/aof_recovery_test.cpp
-    src/command/CommandHandler.cpp
-    src/storage/KeyValueStore.cpp
-    src/protocol/RespValue.cpp
-    src/protocol/RespParser.cpp
-    src/protocol/RespSerializer.cpp
-    src/persistence/AofManager.cpp
-)
+# AOF recovery check (built, run manually).
+add_executable(aof_recovery_test tests/aof_recovery_test.cpp)
+target_link_libraries(aof_recovery_test PRIVATE miniredis_core)
 
-target_include_directories(
-    aof_recovery_test
-    PRIVATE
-    include
-)
+# ============================================================
+# Manual Winsock clients (need a running server; not run by CTest)
+# ============================================================
 
-add_test(NAME resp_serializer_test
-    COMMAND resp_serializer_test
-)
+if(WIN32)
+    foreach(client_name IN ITEMS shared_state_test concurrency_test shutdown_test_client)
+        add_executable(${client_name} tests/${client_name}.cpp)
+        target_link_libraries(${client_name} PRIVATE miniredis_core)
+    endforeach()
 
-add_test(NAME resp_parser_test
-    COMMAND resp_parser_test
-)
-
-add_test(NAME key_value_store_test
-    COMMAND key_value_store_test
-)
-
-add_test(NAME command_handler_test
-    COMMAND command_handler_test
-)
-
-# add_test(NAME concurrency_test
-#     COMMAND concurrency_test
-# )
-
-add_test(NAME increment_command_test
-    COMMAND increment_command_test
-)
-
-add_test(NAME atomic_increment_test
-    COMMAND atomic_increment_test
-)
-
-add_test(NAME ttl_test
-    COMMAND ttl_test
-)
-
-add_test(NAME hash_command_test
-    COMMAND hash_command_test
-)
-
-add_test(NAME list_command_test
-    COMMAND list_command_test
-)
-
-add_test(NAME aof_manager_test
-    COMMAND aof_manager_test
-)
+    add_executable(tcp_test_client tests/tcp_client.cpp)
+    target_link_libraries(tcp_test_client PRIVATE miniredis_core)
+endif()

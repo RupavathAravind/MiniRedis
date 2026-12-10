@@ -1,32 +1,36 @@
 #pragma once
 
-#include "storage/KeyValueStore.h"
+#include "command/CommandHandler.h"
+#include "network/Socket.h"
 #include "persistence/AofManager.h"
+#include "protocol/RespParser.h"
+#include "storage/KeyValueStore.h"
 
-#include <functional>
-
-#include <winsock2.h>
-
+// State for one connected client: its socket, its RESP parse buffer and
+// its command handler. The owning worker thread calls onReadable() when
+// poll() reports data on the socket.
 class ClientSession {
 public:
-    using CloseCallback =
-        std::function<void(SOCKET)>;
-
     ClientSession(
-        SOCKET clientSocket,
+        socket_t clientSocket,
         KeyValueStore& store,
-        AofManager& aof,
-        CloseCallback closeCallback
+        AofManager& aof
     );
 
-    void run();
+    ClientSession(const ClientSession&) = delete;
+    ClientSession& operator=(const ClientSession&) = delete;
+
+    // Reads the available bytes, runs every complete command and sends the
+    // replies (pipelined commands are answered in one send).
+    // Returns false when the connection should be closed.
+    bool onReadable();
+
+    socket_t socket() const;
 
 private:
-    SOCKET clientSocket_;
+    socket_t clientSocket_;
 
-    KeyValueStore& store_;
+    RespParser parser_;
 
-    AofManager& aof_;
-
-    CloseCallback closeCallback_;
+    CommandHandler commandHandler_;
 };

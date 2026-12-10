@@ -1,54 +1,34 @@
 #include "network/TcpServer.h"
 
-#include "protocol/RespParser.h"
-#include "protocol/RespValue.h"
 #include "command/CommandHandler.h"
 #include "network/ClientSession.h"
-#include "storage/KeyValueStore.h"
-#include "persistence/AofManager.h"
+#include "protocol/RespParser.h"
+#include "protocol/RespValue.h"
 
-#include <atomic>
+#include <chrono>
 #include <iostream>
-#include <thread>
+#include <utility>
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
-
-#pragma comment(lib, "Ws2_32.lib")
+#ifndef _WIN32
+#include <csignal>
+#endif
 
 namespace {
 
-std::atomic<bool> serverRunning{true};
+// The server that Ctrl+C should stop.
+std::atomic<TcpServer*> activeServer{nullptr};
 
-SOCKET listeningSocket = INVALID_SOCKET;
+constexpr int kPollTimeoutMs = 10;
+constexpr auto kSweepInterval = std::chrono::seconds(1);
 
-TcpServer* activeServer = nullptr;
-
-
-// ---------------------------------------------------------
-// Ctrl+C handler
-// ---------------------------------------------------------
+#ifdef _WIN32
 
 BOOL WINAPI consoleHandler(DWORD signal) {
+    if (signal == CTRL_C_EVENT || signal == CTRL_BREAK_EVENT) {
+        TcpServer* server = activeServer.load();
 
-    if (signal == CTRL_C_EVENT) {
-
-        std::cout
-            << "\nShutdown signal received."
-            << std::endl;
-
-        serverRunning.store(false);
-
-        if (activeServer != nullptr) {
-            // The server will perform the actual cleanup.
-        }
-
-        if (listeningSocket != INVALID_SOCKET) {
-
-            closesocket(listeningSocket);
-
-            listeningSocket =
-                INVALID_SOCKET;
+        if (server != nullptr) {
+            server->stop();
         }
 
         return TRUE;
@@ -57,499 +37,485 @@ BOOL WINAPI consoleHandler(DWORD signal) {
     return FALSE;
 }
 
-} // namespace
-
-
-TcpServer::TcpServer(int port)
-    : port_(port) {
+void installShutdownHandler() {
+    SetConsoleCtrlHandler(consoleHandler, TRUE);
 }
 
-
-void TcpServer::addClient(
-    SOCKET clientSocket
-) {
-    std::lock_guard<std::mutex> lock(
-        clientsMutex_
-    );
-
-    clientSockets_.push_back(
-        clientSocket
-    );
+void removeShutdownHandler() {
+    SetConsoleCtrlHandler(consoleHandler, FALSE);
 }
 
+#else
 
-void TcpServer::removeClient(
-    SOCKET clientSocket
-) {
-    std::lock_guard<std::mutex> lock(
-        clientsMutex_
-    );
+// stop() only does an atomic store and shutdown(), both safe to call
+// from a signal handler.
+void signalHandler(int) {
+    TcpServer* server = activeServer.load();
 
-    for (auto iterator =
-             clientSockets_.begin();
-         iterator != clientSockets_.end();
-         ++iterator) {
-
-        if (*iterator == clientSocket) {
-
-            clientSockets_.erase(
-                iterator
-            );
-
-            return;
-        }
+    if (server != nullptr) {
+        server->stop();
     }
 }
 
-
-void TcpServer::closeAllClients() {
-
-    std::lock_guard<std::mutex> lock(
-        clientsMutex_
-    );
-
-    for (SOCKET socket :
-         clientSockets_) {
-
-        if (socket != INVALID_SOCKET) {
-
-            shutdown(
-                socket,
-                SD_BOTH
-            );
-
-            closesocket(socket);
-        }
-    }
-
-    clientSockets_.clear();
+void installShutdownHandler() {
+    std::signal(SIGINT, signalHandler);
+    std::signal(SIGTERM, signalHandler);
+    std::signal(SIGPIPE, SIG_IGN);
 }
 
+void removeShutdownHandler() {
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+}
 
-void TcpServer::start() {
+#endif
 
-    serverRunning.store(true);
-
-    activeServer = this;
-
-    std::cout
-        << "MiniRedis TCP server starting on port "
-        << port_
-        << "..."
-        << std::endl;
-
-
-    // ---------------------------------------------------------
-    // 1. Register Ctrl+C handler
-    // ---------------------------------------------------------
-
-    if (!SetConsoleCtrlHandler(
-            consoleHandler,
-            TRUE)) {
-
-        std::cerr
-            << "Failed to register console handler."
-            << std::endl;
-
-        activeServer = nullptr;
-
-        return;
-    }
-
-
-    // ---------------------------------------------------------
-    // 2. Initialize Winsock
-    // ---------------------------------------------------------
-
-    WSADATA wsaData;
-
-    int result = WSAStartup(
-        MAKEWORD(2, 2),
-        &wsaData
-    );
-
-    if (result != 0) {
-
-        std::cerr
-            << "WSAStartup failed with error: "
-            << result
-            << std::endl;
-
-        SetConsoleCtrlHandler(
-            consoleHandler,
-            FALSE
-        );
-
-        activeServer = nullptr;
-
-        return;
-    }
-
-    std::cout
-        << "Winsock initialized successfully."
-        << std::endl;
-
-
-    // ---------------------------------------------------------
-    // 3. Create server socket
-    // ---------------------------------------------------------
-
-    SOCKET serverSocket = socket(
+socket_t createListeningSocket(int port) {
+    socket_t listenSocket = ::socket(
         AF_INET,
         SOCK_STREAM,
         IPPROTO_TCP
     );
 
-    if (serverSocket == INVALID_SOCKET) {
-
+    if (listenSocket == kInvalidSocket) {
         std::cerr
             << "Socket creation failed with error: "
-            << WSAGetLastError()
+            << lastSocketError()
             << std::endl;
 
-        WSACleanup();
-
-        SetConsoleCtrlHandler(
-            consoleHandler,
-            FALSE
-        );
-
-        activeServer = nullptr;
-
-        return;
+        return kInvalidSocket;
     }
 
-    listeningSocket = serverSocket;
+#ifndef _WIN32
+    // Allow quick restarts on the same port.
+    int reuse = 1;
 
-    std::cout
-        << "TCP socket created successfully."
-        << std::endl;
-
-
-    // ---------------------------------------------------------
-    // 4. Configure server address
-    // ---------------------------------------------------------
-
-    sockaddr_in serverAddress{};
-
-    serverAddress.sin_family =
-        AF_INET;
-
-    serverAddress.sin_addr.s_addr =
-        htonl(INADDR_ANY);
-
-    serverAddress.sin_port =
-        htons(
-            static_cast<u_short>(port_)
-        );
-
-
-    // ---------------------------------------------------------
-    // 5. Bind
-    // ---------------------------------------------------------
-
-    result = bind(
-        serverSocket,
-        reinterpret_cast<sockaddr*>(
-            &serverAddress
-        ),
-        sizeof(serverAddress)
+    setsockopt(
+        listenSocket,
+        SOL_SOCKET,
+        SO_REUSEADDR,
+        &reuse,
+        sizeof(reuse)
     );
+#endif
 
-    if (result == SOCKET_ERROR) {
+    sockaddr_in address{};
+
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    address.sin_port = htons(static_cast<unsigned short>(port));
+
+    if (::bind(
+            listenSocket,
+            reinterpret_cast<sockaddr*>(&address),
+            sizeof(address)) != 0) {
 
         std::cerr
-            << "Bind failed with error: "
-            << WSAGetLastError()
+            << "Bind to port "
+            << port
+            << " failed with error: "
+            << lastSocketError()
             << std::endl;
 
-        closesocket(serverSocket);
+        closeSocket(listenSocket);
 
-        listeningSocket =
-            INVALID_SOCKET;
-
-        WSACleanup();
-
-        SetConsoleCtrlHandler(
-            consoleHandler,
-            FALSE
-        );
-
-        activeServer = nullptr;
-
-        return;
+        return kInvalidSocket;
     }
 
-    std::cout
-        << "Server bound to port "
-        << port_
-        << " successfully."
-        << std::endl;
-
-
-    // ---------------------------------------------------------
-    // 6. Listen
-    // ---------------------------------------------------------
-
-    result = listen(
-        serverSocket,
-        SOMAXCONN
-    );
-
-    if (result == SOCKET_ERROR) {
-
+    if (::listen(listenSocket, SOMAXCONN) != 0) {
         std::cerr
             << "Listen failed with error: "
-            << WSAGetLastError()
+            << lastSocketError()
             << std::endl;
 
-        closesocket(serverSocket);
+        closeSocket(listenSocket);
 
-        listeningSocket =
-            INVALID_SOCKET;
+        return kInvalidSocket;
+    }
 
-        WSACleanup();
+    return listenSocket;
+}
 
-        SetConsoleCtrlHandler(
-            consoleHandler,
-            FALSE
-        );
+} // namespace
 
-        activeServer = nullptr;
+TcpServer::TcpServer(
+    int port,
+    std::size_t workerCount,
+    std::string aofFilename
+)
+    : port_(port),
+      workerCount_(workerCount),
+      aof_(aofFilename) {
 
+    if (workerCount_ == 0) {
+        workerCount_ = std::thread::hardware_concurrency();
+    }
+
+    if (workerCount_ == 0) {
+        workerCount_ = 4;
+    }
+}
+
+TcpServer::~TcpServer() {
+    stop();
+}
+
+bool TcpServer::isReady() const {
+    return ready_.load();
+}
+
+void TcpServer::stop() {
+    running_.store(false);
+
+#ifdef _WIN32
+    // Closing the listening socket makes the blocking accept() return.
+    socket_t listenSocket = listenSocket_.exchange(kInvalidSocket);
+
+    if (listenSocket != kInvalidSocket) {
+        closeSocket(listenSocket);
+    }
+#else
+    // shutdown() wakes accept() on POSIX; the socket is closed in start().
+    socket_t listenSocket = listenSocket_.load();
+
+    if (listenSocket != kInvalidSocket) {
+        ::shutdown(listenSocket, kShutdownBoth);
+    }
+#endif
+}
+
+// ============================================================
+// AOF recovery
+// ============================================================
+
+void TcpServer::recoverFromAof() {
+    std::string persistedCommands;
+
+    if (!aof_.load(persistedCommands)) {
+        std::cerr << "Failed to load AOF file." << std::endl;
         return;
     }
 
-    std::cout
-        << "Server is listening for connections..."
-        << std::endl;
-
-
-    // ---------------------------------------------------------
-    // Shared database
-    // ---------------------------------------------------------
-
-    KeyValueStore store;
-
-    AofManager aof(
-        "appendonly.aof"
-    );
-
-    // ---------------------------------------------------------
-    // AOF Recovery
-    // ---------------------------------------------------------
-
-    std::string persistedCommands;
-
-    if (!aof.load(persistedCommands)) {
-
-        std::cerr
-            << "Failed to load AOF file."
-            << std::endl;
-
-    } else if (!persistedCommands.empty()) {
-
-        std::cout
-            << "AOF file loaded successfully."
-            << std::endl;
-
-        RespParser recoveryParser;
-
-        recoveryParser.append(
-            persistedCommands.data(),
-            persistedCommands.size()
-        );
-
-        CommandHandler recoveryHandler(
-            store,
-            nullptr
-        );
-
-        while (true) {
-
-            RespValue request;
-
-            ParseResult parseResult =
-                recoveryParser.parse(request);
-
-            if (parseResult ==
-                ParseResult::Incomplete) {
-
-                break;
-            }
-
-            if (parseResult ==
-                ParseResult::Error) {
-
-                std::cerr
-                    << "AOF recovery stopped: "
-                    << "invalid RESP data."
-                    << std::endl;
-
-                break;
-            }
-
-            RespValue response =
-                recoveryHandler.execute(
-                    request
-                );
-
-            if (response.type() ==
-                RespType::Error) {
-
-                std::cerr
-                    << "AOF recovery command failed."
-                    << std::endl;
-            }
-        }
-
-        std::cout
-            << "AOF recovery completed."
-            << std::endl;
+    if (persistedCommands.empty()) {
+        return;
     }
 
-    // ---------------------------------------------------------
-    // 7. Accept clients
-    // ---------------------------------------------------------
+    RespParser recoveryParser;
 
-    while (serverRunning.load()) {
+    recoveryParser.append(
+        persistedCommands.data(),
+        persistedCommands.size()
+    );
 
-        sockaddr_in clientAddress{};
+    // No AOF handler here, so replayed commands are not logged again.
+    CommandHandler recoveryHandler(store_, nullptr);
 
-        int clientAddressLength =
-            sizeof(clientAddress);
+    std::size_t replayed = 0;
 
-        SOCKET clientSocket = accept(
-            serverSocket,
-            reinterpret_cast<sockaddr*>(
-                &clientAddress
-            ),
-            &clientAddressLength
-        );
+    while (true) {
+        RespValue request;
 
-        if (clientSocket ==
-            INVALID_SOCKET) {
+        ParseResult parseResult =
+            recoveryParser.parse(request);
 
-            if (!serverRunning.load()) {
-                break;
+        if (parseResult == ParseResult::Incomplete) {
+            break;
+        }
+
+        if (parseResult == ParseResult::Error) {
+            std::cerr
+                << "AOF recovery stopped: invalid RESP data."
+                << std::endl;
+            break;
+        }
+
+        if (recoveryHandler.execute(request).type() == RespType::Error) {
+            std::cerr << "AOF recovery command failed." << std::endl;
+        }
+
+        ++replayed;
+    }
+
+    std::cout
+        << "AOF recovery completed ("
+        << replayed
+        << " commands)."
+        << std::endl;
+}
+
+// ============================================================
+// Worker event loop
+// ============================================================
+
+void TcpServer::workerLoop(Worker& worker) {
+    std::vector<std::unique_ptr<ClientSession>> sessions;
+    std::vector<pollfd_t> pollFds;
+
+    while (running_.load()) {
+        // Pick up newly accepted clients. Sleep here while idle.
+        {
+            std::unique_lock<std::mutex> lock(worker.pendingMutex);
+
+            if (sessions.empty()) {
+                worker.pendingReady.wait_for(
+                    lock,
+                    std::chrono::milliseconds(100),
+                    [&] {
+                        return !worker.pending.empty() ||
+                            !running_.load();
+                    }
+                );
             }
 
-            std::cerr
-                << "Accept failed with error: "
-                << WSAGetLastError()
-                << std::endl;
+            for (socket_t clientSocket : worker.pending) {
+                sessions.push_back(
+                    std::make_unique<ClientSession>(
+                        clientSocket,
+                        store_,
+                        aof_
+                    )
+                );
+            }
+
+            worker.pending.clear();
+        }
+
+        if (!running_.load() || sessions.empty()) {
+            continue;
+        }
+
+        pollFds.resize(sessions.size());
+
+        for (std::size_t i = 0; i < sessions.size(); ++i) {
+            pollFds[i].fd = sessions[i]->socket();
+            pollFds[i].events = POLLIN;
+            pollFds[i].revents = 0;
+        }
+
+        int ready = pollSockets(
+            pollFds.data(),
+            pollFds.size(),
+            kPollTimeoutMs
+        );
+
+        if (ready <= 0) {
+            continue;
+        }
+
+        // Walk backwards so closed sessions can be removed in place.
+        for (std::size_t i = sessions.size(); i-- > 0;) {
+            short events = pollFds[i].revents;
+
+            if (events == 0) {
+                continue;
+            }
+
+            bool keepOpen = false;
+
+            if (events & POLLIN) {
+                keepOpen = sessions[i]->onReadable();
+            }
+
+            if (!keepOpen) {
+                closeSocket(sessions[i]->socket());
+
+                sessions[i] = std::move(sessions.back());
+                sessions.pop_back();
+            }
+        }
+    }
+
+    // Shutdown: close every client this worker still owns.
+    for (auto& session : sessions) {
+        closeSocket(session->socket());
+    }
+
+    std::lock_guard<std::mutex> lock(worker.pendingMutex);
+
+    for (socket_t clientSocket : worker.pending) {
+        closeSocket(clientSocket);
+    }
+
+    worker.pending.clear();
+}
+
+// ============================================================
+// Active expiration
+// ============================================================
+
+void TcpServer::sweeperLoop() {
+    while (true) {
+        std::unique_lock<std::mutex> lock(sweeperMutex_);
+
+        sweeperWake_.wait_for(
+            lock,
+            kSweepInterval,
+            [this] {
+                return !running_.load();
+            }
+        );
+
+        if (!running_.load()) {
+            return;
+        }
+
+        lock.unlock();
+
+        store_.removeExpired();
+    }
+}
+
+// ============================================================
+// Start
+// ============================================================
+
+bool TcpServer::start() {
+    if (!initSockets()) {
+        std::cerr << "Socket library initialisation failed." << std::endl;
+        return false;
+    }
+
+    socket_t listenSocket = createListeningSocket(port_);
+
+    if (listenSocket == kInvalidSocket) {
+        cleanupSockets();
+        return false;
+    }
+
+    recoverFromAof();
+
+    running_.store(true);
+    listenSocket_.store(listenSocket);
+
+    TcpServer* expected = nullptr;
+    bool ownsShutdownHandler =
+        activeServer.compare_exchange_strong(expected, this);
+
+    if (ownsShutdownHandler) {
+        installShutdownHandler();
+    }
+
+    for (std::size_t i = 0; i < workerCount_; ++i) {
+        workers_.push_back(std::make_unique<Worker>());
+
+        Worker& worker = *workers_.back();
+
+        worker.thread = std::thread(
+            [this, &worker] {
+                workerLoop(worker);
+            }
+        );
+    }
+
+    sweeper_ = std::thread([this] {
+        sweeperLoop();
+    });
+
+    std::cout
+        << "MiniRedis listening on port "
+        << port_
+        << " with "
+        << workerCount_
+        << " worker threads."
+        << std::endl;
+
+    ready_.store(true);
+
+    // ---------------------------------------------------------
+    // Accept loop: hand each client to a worker (round robin).
+    // ---------------------------------------------------------
+
+    std::size_t nextWorker = 0;
+
+    while (running_.load()) {
+        sockaddr_in clientAddress{};
+
+#ifdef _WIN32
+        int addressLength = sizeof(clientAddress);
+#else
+        socklen_t addressLength = sizeof(clientAddress);
+#endif
+
+        socket_t clientSocket = ::accept(
+            listenSocket,
+            reinterpret_cast<sockaddr*>(&clientAddress),
+            &addressLength
+        );
+
+        if (clientSocket == kInvalidSocket) {
+            if (!running_.load()) {
+                break;
+            }
 
             continue;
         }
 
-        std::cout
-            << "Client connected."
-            << std::endl;
+        if (!running_.load()) {
+            closeSocket(clientSocket);
+            break;
+        }
 
+        setNoDelay(clientSocket);
 
-        // -----------------------------------------------------
-        // Register client socket
-        // -----------------------------------------------------
+        Worker& worker = *workers_[nextWorker];
 
-        addClient(clientSocket);
+        nextWorker = (nextWorker + 1) % workers_.size();
 
+        {
+            std::lock_guard<std::mutex> lock(worker.pendingMutex);
+            worker.pending.push_back(clientSocket);
+        }
 
-        // -----------------------------------------------------
-        // Create client thread
-        // -----------------------------------------------------
-
-        clientThreads_.emplace_back(
-            [this, clientSocket, &store, &aof]() {
-
-                ClientSession session(
-                    clientSocket,
-                    store,
-                    aof,
-
-                    [this](SOCKET socket) {
-
-                        removeClient(socket);
-
-                        shutdown(
-                            socket,
-                            SD_BOTH
-                        );
-
-                        closesocket(socket);
-                    }
-                );
-
-                session.run();
-            }
-        );
+        worker.pendingReady.notify_one();
     }
 
-
     // ---------------------------------------------------------
-    // 8. Stop accepting clients
+    // Shutdown
     // ---------------------------------------------------------
 
-    std::cout
-        << "Stopping server..."
-        << std::endl;
+    std::cout << "Stopping server..." << std::endl;
 
+    ready_.store(false);
+    running_.store(false);
 
-    if (serverSocket != INVALID_SOCKET) {
+    {
+        std::lock_guard<std::mutex> lock(sweeperMutex_);
+    }
+    sweeperWake_.notify_all();
 
-        closesocket(serverSocket);
-
-        serverSocket =
-            INVALID_SOCKET;
-
-        listeningSocket =
-            INVALID_SOCKET;
+    for (auto& worker : workers_) {
+        {
+            std::lock_guard<std::mutex> lock(worker->pendingMutex);
+        }
+        worker->pendingReady.notify_all();
     }
 
-
-    // ---------------------------------------------------------
-    // 9. Close active client sockets
-    // ---------------------------------------------------------
-
-    std::cout
-        << "Closing active client connections..."
-        << std::endl;
-
-    closeAllClients();
-
-
-    // ---------------------------------------------------------
-    // 10. Wait for client threads
-    // ---------------------------------------------------------
-
-    std::cout
-        << "Waiting for client threads to finish..."
-        << std::endl;
-
-    for (auto& thread :
-         clientThreads_) {
-
-        if (thread.joinable()) {
-            thread.join();
+    for (auto& worker : workers_) {
+        if (worker->thread.joinable()) {
+            worker->thread.join();
         }
     }
 
+    workers_.clear();
 
-    // ---------------------------------------------------------
-    // 11. Cleanup
-    // ---------------------------------------------------------
+    if (sweeper_.joinable()) {
+        sweeper_.join();
+    }
 
-    clientThreads_.clear();
+    socket_t remaining = listenSocket_.exchange(kInvalidSocket);
 
-    WSACleanup();
+    if (remaining != kInvalidSocket) {
+        closeSocket(remaining);
+    }
 
-    SetConsoleCtrlHandler(
-        consoleHandler,
-        FALSE
-    );
+    if (ownsShutdownHandler) {
+        removeShutdownHandler();
+        activeServer.store(nullptr);
+    }
 
-    activeServer = nullptr;
+    cleanupSockets();
 
-    std::cout
-        << "MiniRedis server shutdown complete."
-        << std::endl;
+    std::cout << "MiniRedis server shutdown complete." << std::endl;
+
+    return true;
 }

@@ -4,11 +4,20 @@
 #include <cstddef>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+// Thread-safe in-memory store.
+//
+// Locking: read-only operations take a shared lock, so many clients can
+// read at the same time; writes take an exclusive lock (writer-fair, so
+// heavy read traffic cannot starve writes). Read operations
+// never modify the maps: an expired key is simply reported as missing and
+// is removed later by a write to that key or by removeExpired(), which the
+// server calls periodically (active expiration).
 class KeyValueStore {
 public:
     bool set(
@@ -51,6 +60,9 @@ public:
     long long ttl(
         const std::string& key
     ) const;
+
+    // Removes every expired key and returns how many were removed.
+    std::size_t removeExpired();
 
     // ========================================================
     // Hash operations
@@ -204,24 +216,26 @@ private:
         const SetEntry& entry
     ) const;
 
-    mutable std::mutex mutex_;
+    // See ReadLock/WriteLock in KeyValueStore.cpp.
+    mutable std::mutex gate_;
+    mutable std::shared_mutex mutex_;
 
-    mutable std::unordered_map<
+    std::unordered_map<
         std::string,
         Entry
     > data_;
 
-    mutable std::unordered_map<
+    std::unordered_map<
         std::string,
         HashEntry
     > hashes_;
 
-    mutable std::unordered_map<
+    std::unordered_map<
         std::string,
         ListEntry
     > lists_;
 
-    mutable std::unordered_map<
+    std::unordered_map<
         std::string,
         SetEntry
     > sets_;

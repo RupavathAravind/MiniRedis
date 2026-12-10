@@ -1,15 +1,12 @@
 #include "persistence/AofManager.h"
 
-#include <fstream>
 #include <sstream>
-
 
 AofManager::AofManager(
     const std::string& filename
 )
     : filename_(filename) {
 }
-
 
 // ============================================================
 // APPEND
@@ -22,28 +19,36 @@ bool AofManager::append(
         mutex_
     );
 
-    std::ofstream file(
-        filename_,
-        std::ios::binary |
-        std::ios::app
-    );
+    if (!file_.is_open()) {
+        file_.open(
+            filename_,
+            std::ios::binary |
+            std::ios::app
+        );
 
-    if (!file.is_open()) {
-        return false;
+        if (!file_.is_open()) {
+            return false;
+        }
     }
 
-    file.write(
+    file_.write(
         command.data(),
         static_cast<std::streamsize>(
             command.size()
         )
     );
 
-    file.flush();
+    file_.flush();
 
-    return file.good();
+    if (!file_.good()) {
+        // Reopen on the next append.
+        file_.close();
+        file_.clear();
+        return false;
+    }
+
+    return true;
 }
-
 
 // ============================================================
 // LOAD
@@ -63,7 +68,6 @@ bool AofManager::load(
 
     if (!file.is_open()) {
         contents.clear();
-
         return true;
     }
 
@@ -75,5 +79,5 @@ bool AofManager::load(
         stream.str();
 
     return file.good() ||
-           file.eof();
+        file.eof();
 }
