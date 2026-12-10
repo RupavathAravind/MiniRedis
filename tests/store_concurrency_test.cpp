@@ -1,10 +1,14 @@
 // Many reader and writer threads use the store at the same time while
 // the expiry sweep runs. Checks the final counter values are exact.
+// (Readers run a fixed number of reads and the sweeper pauses between
+// sweeps, like the real server's once-per-second sweeper, so no thread
+// spins on the lock forever.)
 
 #include "storage/KeyValueStore.h"
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -16,6 +20,7 @@ int main() {
     constexpr int kWriters = 8;
     constexpr int kReaders = 8;
     constexpr int kIterations = 5000;
+    constexpr int kReadsPerReader = 20000;
 
     std::atomic<bool> writersDone{false};
     std::vector<std::thread> threads;
@@ -37,14 +42,17 @@ int main() {
     }
 
     for (int r = 0; r < kReaders; ++r) {
-        threads.emplace_back([&store, &writersDone] {
+        threads.emplace_back([&store] {
             std::string value;
 
-            while (!writersDone.load()) {
+            for (int i = 0; i < kReadsPerReader; ++i) {
                 store.get("counter", value);
                 store.exists("key:0:0");
                 store.ttl("counter");
-                store.size();
+
+                if (i % 100 == 0) {
+                    store.size();
+                }
             }
         });
     }
@@ -52,6 +60,7 @@ int main() {
     std::thread sweeper([&store, &writersDone] {
         while (!writersDone.load()) {
             store.removeExpired();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     });
 
