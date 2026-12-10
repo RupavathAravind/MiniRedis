@@ -101,9 +101,8 @@ foreach(test_name IN LISTS MINIREDIS_TESTS)
     target_link_libraries(${test_name} PRIVATE miniredis_core)
     miniredis_warnings(${test_name})
     add_test(NAME ${test_name} COMMAND ${test_name})
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 120)
 endforeach()
-
-set_tests_properties(server_test PROPERTIES TIMEOUT 120)
 
 # AOF recovery check (built, run manually).
 add_executable(aof_recovery_test tests/aof_recovery_test.cpp)
