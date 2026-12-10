@@ -6,8 +6,8 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <vector>
 #include <unordered_set>
+#include <vector>
 
 class KeyValueStore {
 public:
@@ -86,7 +86,7 @@ public:
         const std::string& key
     ) const;
 
-        // ========================================================
+    // ========================================================
     // List operations
     // ========================================================
 
@@ -120,6 +120,32 @@ public:
         long long stop
     ) const;
 
+    // ========================================================
+    // Set operations
+    // ========================================================
+
+    std::size_t setAdd(
+        const std::string& key,
+        const std::string& member
+    );
+
+    std::size_t setRemove(
+        const std::string& key,
+        const std::string& member
+    );
+
+    bool setIsMember(
+        const std::string& key,
+        const std::string& member
+    ) const;
+
+    std::vector<std::string> setMembers(
+        const std::string& key
+    ) const;
+
+    std::size_t setSize(
+        const std::string& key
+    ) const;
 
 private:
     using Clock =
@@ -152,7 +178,7 @@ private:
         > expiresAt;
     };
 
-        struct SetEntry {
+    struct SetEntry {
         std::unordered_set<
             std::string
         > members;
@@ -199,32 +225,4 @@ private:
         std::string,
         SetEntry
     > sets_;
-
-        // ========================================================
-    // Set operations
-    // ========================================================
-
-    std::size_t setAdd(
-        const std::string& key,
-        const std::string& member
-    );
-
-    std::size_t setRemove(
-        const std::string& key,
-        const std::string& member
-    );
-
-    bool setIsMember(
-        const std::string& key,
-        const std::string& member
-    ) const;
-
-    std::vector<std::string> setMembers(
-        const std::string& key
-    ) const;
-
-    std::size_t setSize(
-        const std::string& key
-    ) const;
 };
-
