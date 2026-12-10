@@ -1,5 +1,7 @@
 # MiniRedis
 
+[![CI](https://github.com/RupavathAravind/MiniRedis/actions/workflows/ci.yml/badge.svg)](https://github.com/RupavathAravind/MiniRedis/actions/workflows/ci.yml)
+
 A Redis-compatible in-memory key-value store written from scratch in C++20. It speaks the RESP protocol over TCP, so it can be used with `redis-cli` and other Redis clients.
 
 ## Implemented Features
@@ -10,13 +12,14 @@ A Redis-compatible in-memory key-value store written from scratch in C++20. It s
 - **Expiration:** `EXPIRE`, `TTL` with lazy expiration (expired keys are removed when they are accessed)
 - **Hashes:** `HSET`, `HGET`, `HDEL`, `HEXISTS`, `HGETALL`, `HLEN`
 - **Lists:** `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LRANGE`, `LLEN`
+- **Sets:** `SADD`, `SREM`, `SISMEMBER`, `SMEMBERS`, `SCARD`
 - **Persistence:** append-only file (AOF); write commands are logged and replayed on startup to rebuild the dataset
 - **Thread safety:** shared store protected by a mutex, with atomic `INCR`/`DECR`
 - **Tests:** unit and integration tests for the parser, serializer, store, command handler, TTL, hashes, lists and AOF, run with CTest
+- **CI:** GitHub Actions builds the project and runs the test suite on every push
 
 ## Roadmap
 
-- [ ] Set commands (`SADD`, `SREM`, `SISMEMBER`, `SMEMBERS`, `SCARD`) - in progress
 - [ ] Active TTL expiration (periodic background sweep in addition to lazy expiration)
 - [ ] Bounded thread pool or event loop instead of thread-per-client
 - [ ] Finer-grained locking (`std::shared_mutex` / striped locks)
@@ -66,4 +69,4 @@ tests/     unit and integration tests
 
 ## Tech Stack
 
-C++20, CMake, CTest, Winsock (TCP/IP), RESP
+C++20, CMake, CTest, GitHub Actions, Winsock (TCP/IP), RESP
