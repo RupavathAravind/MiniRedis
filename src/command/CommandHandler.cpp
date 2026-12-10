@@ -491,6 +491,19 @@ RespValue CommandHandler::handleDecr(
         );
     }
 
+    if (aof_ != nullptr) {
+        aof_->append(
+            "*2\r\n"
+            "$4\r\n"
+            "DECR\r\n"
+            "$" +
+            std::to_string(key.size()) +
+            "\r\n" +
+            key +
+            "\r\n"
+        );
+    }
+
     return RespValue::integer(
         result
     );
@@ -612,18 +625,7 @@ RespValue CommandHandler::handleTtl(
     long long result =
         store_.ttl(key);
 
-    if (aof_ != nullptr) {
-        aof_->append(
-            "*2\r\n"
-            "$4\r\n"
-            "DECR\r\n"
-            "$" +
-            std::to_string(key.size()) +
-            "\r\n" +
-            key +
-            "\r\n"
-        );
-    }
+    
 
     return RespValue::integer(
         result
@@ -1169,25 +1171,50 @@ RespValue CommandHandler::handleLRange(
 // ============================================================
 // Set commands
 // ============================================================
+//
+// arguments[0] is the command name, arguments[1] is the key,
+// and any remaining arguments are set members.
+
+namespace {
+
+bool allBulkStrings(
+    const std::vector<RespValue>& arguments
+) {
+    for (std::size_t i = 1; i < arguments.size(); ++i) {
+        if (arguments[i].type() != RespType::BulkString) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
 
 RespValue CommandHandler::handleSAdd(
     const std::vector<RespValue>& arguments
 ) {
-    if (arguments.size() < 2) {
+    if (arguments.size() < 3) {
         return RespValue::error(
             "ERR wrong number of arguments for 'sadd' command"
         );
     }
 
+    if (!allBulkStrings(arguments)) {
+        return RespValue::error(
+            "ERR key and members must be bulk strings"
+        );
+    }
+
     const std::string& key =
-        arguments[0].asString();
+        arguments[1].stringValue();
 
     std::size_t added = 0;
 
-    for (std::size_t i = 1; i < arguments.size(); ++i) {
+    for (std::size_t i = 2; i < arguments.size(); ++i) {
         added += store_.setAdd(
             key,
-            arguments[i].asString()
+            arguments[i].stringValue()
         );
     }
 
@@ -1196,25 +1223,30 @@ RespValue CommandHandler::handleSAdd(
     );
 }
 
-
 RespValue CommandHandler::handleSRem(
     const std::vector<RespValue>& arguments
 ) {
-    if (arguments.size() < 2) {
+    if (arguments.size() < 3) {
         return RespValue::error(
             "ERR wrong number of arguments for 'srem' command"
         );
     }
 
+    if (!allBulkStrings(arguments)) {
+        return RespValue::error(
+            "ERR key and members must be bulk strings"
+        );
+    }
+
     const std::string& key =
-        arguments[0].asString();
+        arguments[1].stringValue();
 
     std::size_t removed = 0;
 
-    for (std::size_t i = 1; i < arguments.size(); ++i) {
+    for (std::size_t i = 2; i < arguments.size(); ++i) {
         removed += store_.setRemove(
             key,
-            arguments[i].asString()
+            arguments[i].stringValue()
         );
     }
 
@@ -1223,19 +1255,24 @@ RespValue CommandHandler::handleSRem(
     );
 }
 
-
 RespValue CommandHandler::handleSIsMember(
     const std::vector<RespValue>& arguments
 ) {
-    if (arguments.size() != 2) {
+    if (arguments.size() != 3) {
         return RespValue::error(
             "ERR wrong number of arguments for 'sismember' command"
         );
     }
 
+    if (!allBulkStrings(arguments)) {
+        return RespValue::error(
+            "ERR key and member must be bulk strings"
+        );
+    }
+
     bool exists = store_.setIsMember(
-        arguments[0].asString(),
-        arguments[1].asString()
+        arguments[1].stringValue(),
+        arguments[2].stringValue()
     );
 
     return RespValue::integer(
@@ -1243,19 +1280,24 @@ RespValue CommandHandler::handleSIsMember(
     );
 }
 
-
 RespValue CommandHandler::handleSMembers(
     const std::vector<RespValue>& arguments
 ) {
-    if (arguments.size() != 1) {
+    if (arguments.size() != 2) {
         return RespValue::error(
             "ERR wrong number of arguments for 'smembers' command"
         );
     }
 
+    if (!allBulkStrings(arguments)) {
+        return RespValue::error(
+            "ERR key must be a bulk string"
+        );
+    }
+
     std::vector<std::string> members =
         store_.setMembers(
-            arguments[0].asString()
+            arguments[1].stringValue()
         );
 
     std::vector<RespValue> response;
@@ -1273,20 +1315,25 @@ RespValue CommandHandler::handleSMembers(
     return RespValue::array(response);
 }
 
-
 RespValue CommandHandler::handleSCard(
     const std::vector<RespValue>& arguments
 ) {
-    if (arguments.size() != 1) {
+    if (arguments.size() != 2) {
         return RespValue::error(
             "ERR wrong number of arguments for 'scard' command"
+        );
+    }
+
+    if (!allBulkStrings(arguments)) {
+        return RespValue::error(
+            "ERR key must be a bulk string"
         );
     }
 
     return RespValue::integer(
         static_cast<long long>(
             store_.setSize(
-                arguments[0].asString()
+                arguments[1].stringValue()
             )
         )
     );
