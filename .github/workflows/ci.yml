@@ -8,18 +8,44 @@ on:
 
 jobs:
   build-and-test:
-    # MiniRedis uses Winsock, so it builds and runs on Windows
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configure
-        run: cmake -S . -B build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Benchmark (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          ./build/miniredis 6390 > server.log 2>&1 &
+          SERVER_PID=$!
+          sleep 2
+          ./build/miniredis_benchmark 127.0.0.1 6390 2000 50 100 200 | tee benchmark.md
+          kill "$SERVER_PID"
+          cat benchmark.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Benchmark (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $server = Start-Process -FilePath build/Release/miniredis.exe -ArgumentList "6390" -PassThru -NoNewWindow -RedirectStandardOutput server.log
+          Start-Sleep -Seconds 2
+          build/Release/miniredis_benchmark.exe 127.0.0.1 6390 2000 50 100 200 | Tee-Object -FilePath benchmark.md
+          $code = $LASTEXITCODE
+          Stop-Process -Id $server.Id
+          Get-Content benchmark.md | Add-Content $env:GITHUB_STEP_SUMMARY
+          exit $code
